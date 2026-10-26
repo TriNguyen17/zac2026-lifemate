@@ -1,0 +1,24 @@
+# Dữ liệu thi: không bao giờ commit (luật 8, điều 4.1 và 4.3)
+data/
+*_environment/
+*.wav
+*.jsonl
+
+# Kết quả chạy, checkpoint, log
+outputs/
+checkpoints/
+wandb/
+*.safetensors
+*.bin
+*.tar
+*.tar.gz
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# Bí mật
+.env
+kaggle.json

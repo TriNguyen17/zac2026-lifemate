@@ -1,0 +1,57 @@
+[project]
+name = "lifemate"
+version = "0.1.0"
+description = "Zalo AI Challenge 2026 - LifeMate"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "numpy",
+  "soundfile",
+]
+
+[project.optional-dependencies]
+# Chạy trong Docker lúc nộp bài (Trí đóng gói)
+infer = [
+  "vllm",
+  "faster-whisper",
+  "ctranslate2",
+  "transformers",
+]
+# Huy: fine-tune và đánh giá ASR
+asr = [
+  "transformers",
+  "datasets",
+  "peft",
+  "accelerate",
+  "librosa",
+  "audiomentations",
+  "jiwer",
+  "faster-whisper",
+  # "qwen-asr",  # gói pip của Qwen3-ASR: kiểm tra tên trong README của repo
+]
+# Phong: LoRA cho Qwen3-4B
+agent = [
+  "unsloth>=2026.1",
+  "transformers",
+  "datasets",
+  "peft",
+  "trl",
+  "accelerate",
+  "bitsandbytes",
+  "qwen-agent",
+  "distilabel",
+]
+# Cả đội: công cụ phát triển, không đưa vào Docker
+dev = [
+  "pytest",
+  "wandb",
+  "nvitop",
+  "kaggle",
+  "huggingface_hub",
+  "ipykernel",
+]
+
+[tool.uv]
+# unsloth và vllm có thể đòi hai bản torch khác nhau: không cài chung một môi trường
+conflicts = [
+  [{ extra = "agent" }, { extra = "infer" }],
+]
