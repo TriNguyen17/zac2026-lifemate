@@ -14,10 +14,23 @@ bash setup.sh infer   # Trí — Platform
 
 Luật thi bắt buộc: xem `CLAUDE.md` (cũng là `AGENTS.md`).
 
+## Chạy
+
+```bash
+D=../data/lifemate/train+public_test
+python3 scripts/predict.py --data $D/public_test --out outputs/submission.jsonl          # file nộp public
+python3 scripts/predict.py --data $D/train --ids analysis/splits/val_ids.txt --out outputs/val.jsonl
+python3 analysis/scorer.py --root $D --submission outputs/val.jsonl --ids analysis/splits/val_ids.txt
+```
+
+Trong Docker chạy `python3 scripts/predict.py` (mặc định đọc `/data`, ghi `result/submission.jsonl`).
+Pipeline: `lifemate/asr.py` (`transcribe`, Huy) → `lifemate/agent.py` (`run_agent`, Phong). Cả hai đang là khung trả về rỗng.
+
 ## Cấu trúc
 
 | Thư mục | Nội dung |
 |---|---|
-| `scripts/` | Script chạy và nộp bài |
+| `lifemate/` | Code giải pháp: `asr.py` (Huy), `agent.py` (Phong) |
+| `scripts/` | Script chạy và nộp bài (`predict.py`, Trí) |
 | `analysis/` | Phân tích và chấm local trên train (không import vào code suy luận) |
 | `outputs/` | File nộp, log (không commit) |
