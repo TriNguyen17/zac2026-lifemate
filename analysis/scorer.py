@@ -101,6 +101,39 @@ def score_sample(sub_calls, sub_hash, gold_calls, gold_hash, fuzzy) -> dict:
             "reason": "đúng hết" if u == 0 and m == len(gold_calls) else "đúng state, lệch call"}
 
 
+def read_ids(path) -> list[str]:
+    return [line.strip() for line in open(path) if line.strip()]
+
+
+def score_file(root, split, submission, ids=None) -> tuple[float, list[dict], int]:
+    """Chấm một file nộp. Trả (điểm cuối 0–100, kết quả từng mẫu, số dòng có state_hash khác hash replay)."""
+    root = Path(root).resolve()
+    sys.path.insert(0, str(root / split))
+    from zaic_tools import ToolEnv
+
+    samples = {r["id"]: r for r in load_jsonl(root / split / f"{split}.jsonl")}
+    fuzzy = fuzzy_params(json.load(open(root / split / f"{split}_tools_catalog.json", encoding="utf-8")))
+    subs = {r["id"]: r for r in load_jsonl(submission)}
+    ids = ids if ids is not None else list(subs)
+
+    results, hash_mismatch = [], 0
+    for sid in ids:
+        gold_calls = samples[sid]["label"]["tool_calls"]
+        sub = subs.get(sid, {"tool_calls": None})
+        if sub["tool_calls"] is None:
+            results.append({"id": sid, "score": 0.0, "reason": "thiếu dòng"})
+            continue
+        gold_hash = replay_hash(ToolEnv, split, sid, root, gold_calls)
+        sub_hash = replay_hash(ToolEnv, split, sid, root, sub["tool_calls"])  # BTC replay, không tin hash nộp
+        if sub.get("state_hash") != sub_hash:
+            hash_mismatch += 1
+        res = score_sample(sub["tool_calls"], sub_hash, gold_calls, gold_hash, fuzzy)
+        results.append({"id": sid, "n_gold": len(gold_calls), "n_sub": len(sub["tool_calls"]), **res})
+
+    final = 100 * sum(r["score"] for r in results) / max(len(results), 1)
+    return final, results, hash_mismatch
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True, help="thư mục chứa train/")
@@ -110,34 +143,11 @@ def main():
     ap.add_argument("--report", help="ghi kết quả từng mẫu ra file JSONL để phân tích lỗi")
     args = ap.parse_args()
 
-    root = Path(args.root).resolve()
-    sys.path.insert(0, str(root / args.split))
-    from zaic_tools import ToolEnv
-
-    samples = {r["id"]: r for r in load_jsonl(root / args.split / f"{args.split}.jsonl")}
-    fuzzy = fuzzy_params(json.load(open(root / args.split / f"{args.split}_tools_catalog.json", encoding="utf-8")))
-    subs = {r["id"]: r for r in load_jsonl(args.submission)}
-    ids = [line.strip() for line in open(args.ids) if line.strip()] if args.ids else list(subs)
-
-    missing = [i for i in ids if i not in subs]
+    final, results, hash_mismatch = score_file(args.root, args.split, args.submission,
+                                               read_ids(args.ids) if args.ids else None)
+    missing = [r["id"] for r in results if r["reason"] == "thiếu dòng"]
     if missing:
         print(f"CẢNH BÁO: file nộp thiếu {len(missing)} mẫu (tính 0 điểm), vd. {missing[:3]}")
-
-    results, hash_mismatch = [], 0
-    for sid in ids:
-        gold_calls = samples[sid]["label"]["tool_calls"]
-        sub = subs.get(sid, {"tool_calls": None})
-        if sub["tool_calls"] is None:
-            results.append({"id": sid, "score": 0.0, "reason": "thiếu dòng"})
-            continue
-        gold_hash = replay_hash(ToolEnv, args.split, sid, root, gold_calls)
-        sub_hash = replay_hash(ToolEnv, args.split, sid, root, sub["tool_calls"])  # BTC replay, không tin hash nộp
-        if sub.get("state_hash") != sub_hash:
-            hash_mismatch += 1
-        res = score_sample(sub["tool_calls"], sub_hash, gold_calls, gold_hash, fuzzy)
-        results.append({"id": sid, "n_gold": len(gold_calls), "n_sub": len(sub["tool_calls"]), **res})
-
-    final = 100 * sum(r["score"] for r in results) / len(results)
     print(f"Điểm: {final:.2f} trên {len(results)} mẫu")
     for reason, n in Counter(r["reason"] for r in results).most_common():
         print(f"  {reason:<28} {n}")
