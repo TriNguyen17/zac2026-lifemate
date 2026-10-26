@@ -1,0 +1,10 @@
+# Không đưa dữ liệu thi, kết quả, môi trường local hay code phân tích (đọc nhãn train) vào image
+.git
+.venv
+data
+outputs
+analysis
+**/__pycache__
+*.jsonl
+*.wav
+*_environment
