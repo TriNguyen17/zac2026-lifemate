@@ -21,7 +21,8 @@ for m in $MODELS; do uv run hf download "$m"; done
 
 # 4. Context7 cho Claude Code (cần Node.js; đã thêm rồi thì bỏ qua)
 if command -v claude >/dev/null; then
-  claude mcp add context7 -- npx -y @upstash/context7-mcp || true
+  # --scope user: dùng được ở mọi thư mục; nếu mở Claude bằng cấu hình riêng thì chạy với CLAUDE_CONFIG_DIR tương ứng
+  claude mcp add --scope user context7 -- npx -y @upstash/context7-mcp || true
 fi
 
 echo "Xong. Làm tay một lần: uv run hf auth login | đặt ~/.kaggle/kaggle.json | gh auth login"
