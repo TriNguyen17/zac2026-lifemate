@@ -99,7 +99,16 @@ def main():
         for item in items:
             start = time.monotonic()
             deadline = start + args.time_limit
-            env = ToolEnv(split, item["id"], root=root)  # đúng một ToolEnv cho mỗi mẫu
+            try:
+                env = ToolEnv(split, item["id"], root=root)  # đúng một ToolEnv cho mỗi mẫu
+            except Exception:
+                # Không tạo được môi trường (vd. thiếu state.json): mẫu này 0 điểm, nhưng các mẫu sau vẫn chạy (luật 9)
+                errors += 1
+                print(f"[{item['id']}] không tạo được ToolEnv, ghi dòng rỗng:\n{traceback.format_exc()}", file=sys.stderr)
+                fout.write(json.dumps({"id": item["id"], "tool_calls": [], "state_hash": ""}, ensure_ascii=False) + "\n")
+                fout.flush()
+                times.append(time.monotonic() - start)
+                continue
             try:
                 x = model_input(item)
                 user_audio = [t["audio"] for t in x["history"] if t.get("role") == "user" and t.get("audio")]
@@ -116,8 +125,10 @@ def main():
             times.append(time.monotonic() - start)
 
     slow = sum(t > args.time_limit for t in times)
+    lost = sum(t > 30 for t in times)  # BTC cho 0 điểm khi một mẫu vượt 30 giây
     print(f"{len(items)} dòng -> {out} | split={split} | lỗi {errors} | "
-          f"thời gian/mẫu TB {sum(times) / max(len(times), 1):.2f}s, chậm nhất {max(times, default=0):.2f}s, quá hạn {slow}")
+          f"thời gian/mẫu TB {sum(times) / max(len(times), 1):.2f}s, chậm nhất {max(times, default=0):.2f}s, "
+          f"vượt {args.time_limit:g}s {slow}, vượt 30s (mất điểm) {lost}")
 
 
 if __name__ == "__main__":
