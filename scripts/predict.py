@@ -89,6 +89,8 @@ def main():
     if args.ids:
         wanted = {line.strip() for line in open(args.ids) if line.strip()}
         items = [it for it in items if it["id"] in wanted]
+    # Catalog tool của split: file công khai cạnh <split>.jsonl, không thuộc <split>_environment/ (luật 1)
+    catalog = json.load(open(split_dir / f"{split}_tools_catalog.json", encoding="utf-8"))
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -104,7 +106,7 @@ def main():
                 texts = transcribe([str(split_dir / p) for p in user_audio + [x["audio"]]])
                 for turn, text in zip([t for t in x["history"] if t.get("role") == "user" and t.get("audio")], texts):
                     turn["transcript"] = text
-                run_agent(texts[-1], x["context"], x["history"], env, deadline)
+                run_agent(texts[-1], x["context"], x["history"], env, deadline, catalog)
             except Exception:
                 errors += 1
                 print(f"[{item['id']}] lỗi, vẫn ghi dòng với các lời gọi đã chạy:\n{traceback.format_exc()}", file=sys.stderr)
