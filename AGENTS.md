@@ -16,6 +16,7 @@ Nếu một yêu cầu có thể vi phạm điều nào dưới đây, dừng l�
 
 ## Tài liệu đội
 - `docs/` chứa bản sao kế hoạch của đội (`Ho-so-chien-luoc.md`: luật, phân công, timeline, checklist), giải thích đề (`LifeMate-de-hieu.md`) và hướng dẫn nộp code (`HUONG_DAN_NOP_CODE.md`). Đọc khi cần bối cảnh; không sửa trực tiếp, tài liệu gốc do Trí cập nhật rồi push lại.
+- Trí cập nhật `docs/` trên `main` mỗi khi kế hoạch thay đổi. **Luôn đọc bản mới nhất trên GitHub**, kể cả khi đang ở nhánh khác: chạy `git fetch -q origin` rồi đọc bằng `git show origin/main:docs/<tên file>` (chỉ đọc, không đổi nhánh hay file đang sửa). Làm việc này ở đầu mỗi phiên và trước khi làm một bước mới; nếu thấy luật, phân công hay mốc thời gian đổi so với lần trước thì báo người dùng.
 
 ## Môi trường
 - Môi trường quản lý bằng uv. Chạy Python bằng `uv run ...`; thêm thư viện bằng `uv add` rồi commit `uv.lock`.
