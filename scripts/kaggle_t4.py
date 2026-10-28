@@ -34,7 +34,7 @@ SRC, OUT, PY = "/tmp/lifemate", "/kaggle/working", "/tmp/lifemate/.venv/bin/pyth
 MODELS = {"vinai/PhoWhisper-medium": ["*.json", "*.txt", "pytorch_model.bin"],
           "Qwen/Qwen3-4B-Instruct-2507": ["*.json", "*.txt", "*.safetensors"]}
 # Một GPU như máy chấm; Python 3.11 như Docker; cache nằm ngoài /kaggle/working để không lẫn vào output
-ENV = dict(os.environ, HF_HOME="/tmp/hf", UV_PYTHON="3.11", UV_PYTHON_DOWNLOADS="automatic", UV_CACHE_DIR="/tmp/uv-cache",
+ENV = dict(os.environ, PYTHONIOENCODING="utf-8", HF_HOME="/tmp/hf", UV_PYTHON="3.11", UV_PYTHON_DOWNLOADS="automatic", UV_CACHE_DIR="/tmp/uv-cache",
            CUDA_VISIBLE_DEVICES="0", PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
 OFFLINE = dict(ENV, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
 info = dict(CFG)
@@ -76,7 +76,7 @@ def main():
         texts[name] = o.outputs[0].text
     res["greedy_same_output"] = texts["short"] == texts["short_again"] and texts["long_10k"] == texts["long_10k_prefix_cached"]
     res["peak_used_gb"] = gb()
-    json.dump(res, open(out, "w"), indent=1)
+    json.dump(res, open(out, "w", encoding="utf-8"), indent=1)
     print(json.dumps(res, indent=1))
 
 
@@ -132,10 +132,10 @@ try:
         info["validate"] = str(e)
 
     if CFG["smoke"]:
-        open("/tmp/smoke.py", "w").write(SMOKE)
+        open("/tmp/smoke.py", "w", encoding="utf-8").write(SMOKE)
         try:
             run([PY, "/tmp/smoke.py", data, str(CFG["gmu"]), f"{OUT}/vllm_smoke.json"], log=f"{OUT}/vllm_smoke.log", env=OFFLINE, cwd=SRC)
-            backends = sorted(set(__import__("re").findall(r"Using ([A-Za-z_]+) (?:attention )?backend", open(f"{OUT}/vllm_smoke.log").read())))
+            backends = sorted(set(__import__("re").findall(r"Using ([A-Za-z_]+) (?:attention )?backend", open(f"{OUT}/vllm_smoke.log", encoding="utf-8", errors="replace").read())))
             info["vllm_backends"] = backends
         except RuntimeError as e:
             info["vllm_smoke"] = str(e)
@@ -143,7 +143,7 @@ except Exception as e:
     info["error"] = repr(e)
     raise
 finally:
-    json.dump(info, open(f"{OUT}/run_info.json", "w"), ensure_ascii=False, indent=1)
+    json.dump(info, open(f"{OUT}/run_info.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(json.dumps(info, ensure_ascii=False, indent=1))
 '''
 
