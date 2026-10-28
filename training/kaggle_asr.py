@@ -1,0 +1,169 @@
+"""Fine-tune ASR trên Kaggle T4 (training/finetune_asr.py) rồi đo trên validation bằng analysis/eval_asr.py.
+
+    uv run python training/kaggle_asr.py --train-args "--max-steps 30 --eval-every 15" --eval-limit 60 --eval-base  # chạy thử
+    uv run python training/kaggle_asr.py --train-args "--epochs 3"                                                 # chạy đủ
+    uv run python training/kaggle_asr.py --fetch                                                                   # chỉ tải lại kết quả
+
+Cùng cách làm với scripts/kaggle_t4.py: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel
+Kaggle private, cài thư viện nhóm asr theo uv.lock, tải mô hình gốc, fine-tune, rồi đo bằng eval_asr.py với HF_HUB_OFFLINE=1.
+Không cần token GitHub. Mô hình đã gộp (vài GB) để ngoài /kaggle/working; output chỉ có adapter LoRA, log và số đo.
+Kết quả về outputs/kaggle/<slug>/: train.log, eval_*.log, ft/summary.json, ft/train_log.jsonl, run_info.json.
+
+Luật 8: kernel luôn private. Luật 4: chỉ học từ train_ids (finetune_asr.py tự kiểm tra), validation chỉ để đo.
+"""
+import argparse
+import base64
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+CODE_PATHS = ["pyproject.toml", "uv.lock", "lifemate", "training", "analysis/eval_asr.py", "analysis/splits"]
+
+REMOTE = r'''# Sinh tự động bởi training/kaggle_asr.py; sửa ở đó, không sửa ở đây.
+import base64, glob, io, json, os, shutil, subprocess, sys, tarfile, time
+
+CFG = __CFG__
+CODE = "__CODE__"
+SRC, OUT, PY, FT = "/tmp/lifemate", "/kaggle/working", "/tmp/lifemate/.venv/bin/python", "/tmp/ft"
+# Một GPU như máy chấm; Python 3.11 như Docker; cache và mô hình nằm ngoài /kaggle/working để không lẫn vào output
+ENV = dict(os.environ, PYTHONIOENCODING="utf-8", HF_HOME="/tmp/hf", UV_PYTHON="3.11", UV_PYTHON_DOWNLOADS="automatic",
+           UV_CACHE_DIR="/tmp/uv-cache", CUDA_VISIBLE_DEVICES="0", PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+OFFLINE = dict(ENV, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+info = dict(CFG)
+
+
+def run(cmd, log=None, env=ENV, **kw):
+    print("$", " ".join(cmd), flush=True)
+    t = time.monotonic()
+    if log:
+        with open(log, "w") as f:
+            p = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=env, **kw)
+        print(open(log, encoding="utf-8", errors="replace").read()[-4000:], flush=True)
+    else:
+        p = subprocess.run(cmd, env=env, **kw)
+    if p.returncode:
+        raise RuntimeError(f"lỗi {p.returncode}: {' '.join(cmd)}")
+    return round(time.monotonic() - t, 1)
+
+
+def evaluate(name, model, ids):
+    env = dict(OFFLINE, LIFEMATE_ASR_MODEL=model, LIFEMATE_ASR_DTYPE="float16", LIFEMATE_ASR_BATCH="16")
+    info[f"eval_{name}_s"] = run([PY, "analysis/eval_asr.py", "--root", data, "--ids", ids, "--out", f"{OUT}/val_{name}.jsonl"],
+                                 log=f"{OUT}/eval_{name}.log", env=env, cwd=SRC)
+
+
+try:
+    q = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"],
+                       capture_output=True, text=True)
+    info["gpu"] = q.stdout.strip()
+    print(info, flush=True)
+
+    tarfile.open(fileobj=io.BytesIO(base64.b64decode(CODE))).extractall(SRC)
+    run([sys.executable, "-m", "pip", "install", "-q", "uv"])
+    info["install_s"] = run(["uv", "sync", "--frozen", "--extra", "asr"], cwd=SRC)
+    info["versions"] = subprocess.run([PY, "-c", "import torch, transformers, peft; print(torch.__version__, torch.version.cuda, "
+                                       "transformers.__version__, peft.__version__)"], capture_output=True, text=True, env=ENV).stdout.strip()
+    info["download_s"] = run([PY, "-c", "import sys; from huggingface_hub import snapshot_download; "
+                              "snapshot_download(sys.argv[1], allow_patterns=['*.json', '*.txt', 'pytorch_model.bin', '*.safetensors'])",
+                              CFG["model"]])
+
+    data = os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/train/train.jsonl", recursive=True)[0]))
+    info["data"] = data
+    ids = "analysis/splits/val_ids.txt"
+    if CFG["eval_limit"]:
+        ids = "/tmp/val_subset.txt"
+        open(ids, "w").writelines(open(f"{SRC}/analysis/splits/val_ids.txt").readlines()[: CFG["eval_limit"]])
+
+    info["train_s"] = run([PY, "training/finetune_asr.py", "--root", data, "--out", FT, "--model", CFG["model"], *CFG["train_args"]],
+                          log=f"{OUT}/train.log", env=OFFLINE, cwd=SRC)
+    os.makedirs(f"{OUT}/ft", exist_ok=True)
+    for name in ["summary.json", "train_log.jsonl"]:
+        shutil.copy(f"{FT}/{name}", f"{OUT}/ft/{name}")
+    shutil.copytree(f"{FT}/adapter", f"{OUT}/ft/adapter", dirs_exist_ok=True)
+    if CFG["eval_base"]:
+        evaluate("base", CFG["model"], ids)
+    evaluate("ft", f"{FT}/merged", ids)
+except Exception as e:
+    info["error"] = repr(e)
+    raise
+finally:
+    json.dump(info, open(f"{OUT}/run_info.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print(json.dumps(info, ensure_ascii=False, indent=1))
+'''
+
+
+def sh(*cmd: str, **kw) -> str:
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw).stdout
+
+
+def kaggle(*args: str) -> str:
+    exe = shutil.which("kaggle") or str(Path(sys.executable).with_name("kaggle"))
+    return sh(exe, *args)
+
+
+def build(args, user: str, kernel_dir: Path) -> str:
+    dirty = sh("git", "status", "--porcelain", "--untracked-files=no", "--", *CODE_PATHS, cwd=REPO).strip()
+    if dirty and not args.allow_dirty:
+        raise SystemExit(f"Code chưa commit (Kaggle chạy đúng commit HEAD):\n{dirty}\nCommit trước, hoặc thêm --allow-dirty.")
+    commit = sh("git", "rev-parse", "--short", "HEAD", cwd=REPO).strip()
+    tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
+    cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
+           "eval_base": args.eval_base}
+    kernel_dir.mkdir(parents=True, exist_ok=True)
+    (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
+                                       encoding="utf-8")
+    meta = {"id": f"{user}/{args.slug}", "title": args.slug, "code_file": "run.py", "language": "python",
+            "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_tpu": False, "enable_internet": True,
+            "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset], "competition_sources": [],
+            "kernel_sources": [], "model_sources": []}
+    assert meta["is_private"]  # luật 8
+    (kernel_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    return commit
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="vinai/PhoWhisper-large")
+    ap.add_argument("--train-args", default="", help="tham số cho finetune_asr.py, vd. \"--epochs 3 --lora-r 32\"")
+    ap.add_argument("--eval-limit", type=int, default=0, help="chỉ đo N mẫu đầu của val (chạy thử); 0 = cả 300")
+    ap.add_argument("--eval-base", action="store_true", help="đo thêm mô hình gốc trên cùng các mẫu để so")
+    ap.add_argument("--slug", default="lifemate-asr-ft")
+    ap.add_argument("--dataset", default="mattmoon31/zac2026-lifemate-data")
+    ap.add_argument("--allow-dirty", action="store_true")
+    ap.add_argument("--fetch", action="store_true", help="không đẩy kernel mới, chỉ chờ và tải kết quả")
+    ap.add_argument("--max-wait", type=float, default=8, help="giờ chờ tối đa")
+    args = ap.parse_args()
+
+    user = re.search(r"username: (\S+)", kaggle("config", "view")).group(1)
+    ref, out = f"{user}/{args.slug}", REPO / "outputs" / "kaggle" / args.slug
+    if not args.fetch:
+        commit = build(args, user, out / "kernel")
+        print(f"Đẩy kernel private {ref} (commit {commit}, mô hình {args.model}, train {args.train_args or 'mặc định'})")
+        print(kaggle("kernels", "push", "-p", str(out / "kernel")).strip())
+        time.sleep(30)
+
+    start = time.monotonic()
+    while True:
+        try:
+            status = kaggle("kernels", "status", ref).strip()
+        except subprocess.CalledProcessError as e:  # mạng chập chờn: thử lại ở vòng sau
+            print(f"Không đọc được trạng thái kernel: {e.stderr.strip()[-200:]}", file=sys.stderr)
+            status = ""
+        if re.search(r"complete|error|cancel", status, re.I) or time.monotonic() - start > args.max_wait * 3600:
+            break
+        time.sleep(60)
+    print(status)
+    # Không tải trọng số adapter về máy (hàng trăm MB): chỉ log, số đo và transcript
+    kaggle("kernels", "output", ref, "-p", str(out), "--force", "--file-pattern", r".*\.(json|jsonl|log)$")
+    info = out / "run_info.json"
+    print(info.read_text(encoding="utf-8") if info.exists() else f"Không có run_info.json; xem log trong {out}")
+    print(f"Kết quả: {out}")
+
+
+if __name__ == "__main__":
+    main()
