@@ -268,6 +268,21 @@ Bản Regulations chung (15 trang) không đổi luật chấm, nhưng có bốn
 
 Mô hình dùng cho LifeMate phải được công bố trước **26/10/2026**.
 
+### Cấu hình an toàn cả đội dùng chung (chốt 28/10)
+
+Trong lúc BTC chưa trả lời các câu hỏi dưới đây, cả đội dùng cột giữa; khi BTC trả lời, Trí sửa bảng này và cập nhật `docs/`. Bộ thư viện này đã chạy trọn public test trên Kaggle T4 ngày 28/10 (số đo ở mục 7).
+
+| Điều chưa rõ | Đội dùng tạm | Vì sao an toàn |
+| --- | --- | --- |
+| Driver NVIDIA và CUDA của máy chấm | torch 2.13.0, torchvision, torchaudio, torchcodec và vLLM 0.32.0 đều bản CUDA 12.9; image dựng từ `python:3.11-slim` | CUDA 12.x chạy trên mọi driver từ 525.60.13 nhờ tương thích phiên bản phụ; CUDA 13 cần driver từ 580. Repo ZAC 2025 [road-buddy](https://github.com/0Nguyen0Cong0Tuan0/road-buddy) (cũng A30, 30 giây/mẫu) ghi “CUDA 12.1+”. Triton biên dịch kernel cho A30 và T4 bằng ptxas 12.8. Image gốc `nvidia/cuda` bản 12.9 sẽ từ chối khởi động trên driver cũ hơn |
+| Kiểu số | float16 cho ASR và LLM trên mọi máy | T4 không có bf16; A30 chạy fp16 nhanh như bf16, nên số đo trên T4 cùng kiểu số với máy chấm. Chỉ đổi sang bf16 nếu thấy fp16 tràn số |
+| Cờ `docker run` (`--gpus`, `--shm-size`, `--ipc`) | chỉ dùng GPU 0; chạy thử Docker không thêm `--shm-size` hay `--ipc=host` | chạy được với cấu hình tối thiểu (shm 64 MB) thì vẫn chạy khi BTC thêm cờ |
+| 30 giây có tính thời gian nạp mô hình không | nạp và làm nóng mô hình trước vòng lặp; ghi lại thời gian nạp | nếu BTC tính cả khởi động: đưa cache `torch.compile` vào image hoặc bật `enforce_eager` |
+| Chạy song song nhiều mẫu | không: tuần tự từng mẫu, mỗi mẫu một ToolEnv | đúng với mọi cách tính giờ |
+| Giấy phép thư viện CUDA của NVIDIA (không phải OSI) | chỉ dùng các gói pip NVIDIA mà torch và vLLM kéo theo | không thêm phần mềm đóng nào khác |
+| Cách gắn `/data`, hình thức nộp image | `predict.py` tự nhận cả hai kiểu gắn; chuẩn bị `docker save` kèm checksum | làm lại theo hướng dẫn Docker khi BTC công bố |
+| Mô hình | Qwen3-4B-Instruct-2507 (Apache-2.0) và PhoWhisper-medium (BSD-3), khoảng 4,8B tham số; greedy, seed cố định | trong giới hạn LLM dưới 5B, cả hệ dưới 6B |
+
 ## 3. Dữ liệu LifeMate sau khi giải nén
 
 Bộ dữ liệu LifeMate (`train+public_test.zip`, gói v3.2.0, build 24/10/2026) đã được giải nén vào `/home/nmt/zalo-ai/data/lifemate/` (1,1 GB). Số liệu dưới đây đếm trực tiếp từ file, không lấy từ trang đề.
@@ -363,6 +378,23 @@ Nếu trễ mốc nào, cắt bớt phạm vi của giai đoạn cải thiện (
 6. **Thời gian dư dành cho app mới** (function masking, dữ liệu tổng hợp, phân tích lỗi), không dành để nhích điểm public. Nếu xong việc trước G2, không dời G2 lên mà bắt đầu đóng gói sớm.
 7. **Tốc độ: đúng trước, nhanh sau.** Mẫu vượt 30 giây mất trọn điểm, và khi bằng điểm thì đội có thời gian xử lý trung bình thấp hơn xếp trên, nên càng nhanh càng tốt — nhưng không đổi vài điểm F1 lấy vài giây. Mục tiêu đo trên Kaggle T4: mẫu chậm nhất dưới 20 giây, 0 mẫu vượt 30 giây, thời gian trung bình càng thấp càng tốt (ghi vào `analysis/runs.csv` mỗi lần thử). Cách tăng tốc không mất điểm: nạp sẵn mô hình trước vòng lặp (`predict.py` đã làm; agent viết hàm `warmup()` để nạp LLM), ASR gộp mọi lượt audio thành một lô, vLLM bật prefix caching, nén schema tool, giới hạn số token sinh mỗi bước, ép đầu ra đúng JSON, không gọi thừa lệnh đọc. Xử lý song song nhiều mẫu chờ BTC trả lời cách tính 30 giây.
 
+### Số đo tốc độ trên Kaggle T4 (28/10)
+
+Trên T4, sinh token đủ nhanh nhưng prefill prompt dài rất chậm: 10.000 token chưa có cache mất 42 giây, có prefix cache chỉ 0,3 giây. Đo bằng `scripts/kaggle_t4.py` (vLLM 0.32.0, CUDA 12.9, fp16, `max_model_len=16384`, `gpu_memory_utilization=0.8`), sau khi đã làm nóng.
+
+| Phép đo | Kaggle T4 | Ghi chú |
+| --- | --- | --- |
+| ASR PhoWhisper-medium, 634 mẫu public | trung bình 1,98 giây/mẫu, chậm nhất 5,22 giây | gồm cả audio trong lịch sử |
+| Nạp vLLM Qwen3-4B | 165 giây | gồm torch.compile 40 giây và CUDA graph 27 giây; không tính vào từng mẫu |
+| Làm nóng (lượt đầu mỗi kiểu gọi) | 57 giây | lượt đầu phải biên dịch kernel Triton; `warmup()` phải chạy cả prompt dài |
+| Sinh token, ngữ cảnh ngắn | 19 token/giây | 128 token mất 6,8 giây |
+| Sinh token, ngữ cảnh 10.000 token | 12 token/giây | 128 token mất 10,6 giây |
+| Prefill 10.000 token chưa có cache | 42 giây | T4 không có FlashAttention nên vLLM dùng kernel attention Triton |
+| Prefill 10.000 token đã có prefix cache | 0,3 giây | chỉ tính phần token mới |
+| Bộ nhớ vLLM và ASR cùng lúc | đỉnh 14,9 / 15,6 GB | KV cache chứa 18.768 token, đủ cho 16.384 |
+
+Hệ quả cho agent: đặt phần chung của prompt (luật, schema tool) cố định ở đầu để bước sau và mẫu sau trúng prefix cache, giữ prompt bước đầu ngắn và giới hạn token sinh mỗi bước. Prefill trên T4 chậm hơn A30 nhiều hơn mức 2–3 lần vì A30 dùng được FlashAttention, nên cần đo lại trên một GPU Ampere trước khi chốt giới hạn số token.
+
 **Ảnh chụp bảng public lúc 21:26 ngày 26/10:** 7 đội đã nộp ngay ngày đầu; đội đầu bảng 96,39 điểm, đội thứ hai 67,61, thấp nhất 5,99. Trang bảng xếp hạng nhắc điểm public chỉ để tham khảo. Hai bài học: mặt bằng có thể rất cao nên bộ chấm local phải xong sớm; và nên nộp thử một file đúng định dạng ngay từ giai đoạn 0 thay vì chờ G1.
 
 ## 8. Sơ đồ quy trình và phụ thuộc giữa các việc
@@ -393,7 +425,7 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [ ] ASR zero-shot trên toàn bộ audio train và public test, lưu cache, đo WER/CER (A)
 - [ ] Agent zero-shot với LLM \~4B trên transcript gold, ghi điểm local đầu tiên (B)
 - [x] Script chạy bọc từng mẫu bằng `try/except` và giới hạn thời gian, luôn ghi đủ một dòng cho mỗi mẫu; kiểm tra bằng `python -m zaic_tools --validate` trước khi nộp (C)
-- [ ] Nối ASR + agent, chạy toàn bộ public test, `--validate`, **nộp lần đầu** (C) — mốc G1, 30/10
+- [ ] Nối ASR + agent, chạy toàn bộ public test, `--validate`, **nộp lần đầu** (C) — mốc G1, 30/10. Ngày 28/10 đã chạy thử trọn pipeline trên Kaggle T4 bằng `scripts/kaggle_t4.py` với agent khung: 634 mẫu, 0 lỗi, `--validate` sạch; file giống hệt bài 5,99 nên không nộp lại
 
 ### Giai đoạn 2 — Cải thiện (31/10–6/11)
 
@@ -404,7 +436,7 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [ ] LoRA SFT trên Kaggle/Colab; so điểm validation trước/sau (B)
 - [ ] Sinh dữ liệu tổng hợp cho app chưa thấy bằng LLM lớn (chỉ dùng lúc phát triển) (B, A hỗ trợ)
 - [ ] Phân tích lỗi mỗi tối, cập nhật bảng điểm (cả đội)
-- [ ] Đo thời gian/mẫu trên Kaggle T4 (chậm hơn máy chấm A30 khoảng 2–3 lần, nên đạt trên T4 là an toàn); mẫu chậm nhất phải dưới 20 giây (C)
+- [ ] Đo thời gian/mẫu trên Kaggle T4 (chậm hơn máy chấm A30 khoảng 2–3 lần, nên đạt trên T4 là an toàn; riêng prefill prompt dài trên T4 chậm hơn nhiều hơn thế vì không có FlashAttention); mẫu chậm nhất phải dưới 20 giây (C) — 28/10: đã đo bằng `scripts/kaggle_t4.py`, số đo ở mục 7
 - [ ] Thêm bước `env.validate` trước mỗi lời gọi, sửa một lần rồi bỏ nếu vẫn lỗi — mục 14.1 (B)
 - [ ] Thử từng luật chặn lời gọi trước khi gửi vào ToolEnv (dừng ngay sau ask\_missing\_info, không đọc lại điều lịch sử đã có, bỏ lệnh đọc trùng) trên validation — mục 14.2 (B viết, C đo)
 - [x] Sắp xếp mẫu sai theo số điểm bị mất, ưu tiên lỗi lệnh ghi — mục 14.3 (C)
@@ -418,7 +450,7 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [ ] Đọc và làm đúng hướng dẫn Docker riêng của BTC khi được công bố (C)
 - [ ] Dockerfile: CUDA + vLLM + trọng số mô hình nằm sẵn trong image, đọc `/data`, ghi `result/submission.jsonl` (C)
 - [ ] Script tự nhận tên split từ `/data/*_tools_catalog.json` và chạy được với cả hai kiểu gắn thư mục. `ToolEnv` tìm file theo đường dẫn `<root>/<split>/<split>_environment/<id>/state.json` (đã kiểm trong mã nguồn), nên nếu `/data` chính là thư mục split thì tạo symlink `/tmp/zroot/<split>` → `/data` rồi dùng `root="/tmp/zroot"`. Xác nhận lại với hướng dẫn Docker của BTC (C)
-- [ ] Xác nhận driver NVIDIA và phiên bản CUDA của máy chấm A30 (hỏi BTC hoặc xem hướng dẫn Docker). Image hiện dùng torch 2.13.0+cu130 (CUDA 13); nếu driver máy chấm quá cũ thì đổi sang bản torch CUDA 12 và chạy thử lại trên GPU thuê (C)
+- [ ] Xác nhận driver NVIDIA và phiên bản CUDA của máy chấm A30 (hỏi BTC hoặc xem hướng dẫn Docker). Ngày 28/10 đã chuyển sang bản CUDA 12.9, chạy được trên driver từ 525.60.13 (xem mục 2); khi thuê GPU, chọn máy có driver cũ (CUDA tối đa 12.2) để thử trường hợp xấu nhất (C)
 - [ ] Giảm kích thước image (khung hiện 26,9 GB chưa kể mô hình) để docker save và upload Drive nhanh hơn (C)
 - [ ] Chạy `docker run --network none` trên toàn bộ public test, so với file đã nộp (C)
 - [ ] Cố định seed, temperature 0; chạy 2 lần ra cùng hash (B, C)
@@ -552,7 +584,7 @@ Ba file này đặt ở gốc repo của đội. Mỗi người chỉ chạy **m
 
 Script làm bốn việc: cài `uv`; cài đúng thư viện của vai theo phiên bản khóa trong `uv.lock`; tải sẵn mô hình vào cache Hugging Face (Qwen3-4B khoảng 8 GB, nên cần đủ ổ đĩa); thêm Context7 cho Claude Code. File `CLAUDE.md` được Claude Code tự đọc ở đầu mỗi phiên, nên Claude luôn biết dự án dùng thư viện, mô hình và luật thi nào mà bạn không phải nhắc.
 
-**1. `pyproject.toml`** — khai báo thư viện theo vai. Đã chạy thử `uv lock` ngày 26/10: giải được 321 gói (vLLM 0.32.0, Unsloth 2026.10.8, torch 2.13.0). Sau khi tạo repo, chạy `uv lock` một lần và commit `uv.lock` để cả đội và Docker dùng cùng phiên bản.
+**1. `pyproject.toml`** — khai báo thư viện theo vai. Đã chạy thử `uv lock` ngày 26/10: giải được 321 gói (vLLM 0.32.0, Unsloth 2026.10.8, torch 2.13.0). Sau khi tạo repo, chạy `uv lock` một lần và commit `uv.lock` để cả đội và Docker dùng cùng phiên bản. Ngày 28/10, torch, torchvision, torchaudio, torchcodec và vLLM chuyển sang bản CUDA 12.9 (khối `[tool.uv.sources]`); khối dưới đây là bản ban đầu, bản mới nhất nằm trong repo.
 
 ```toml
 [project]

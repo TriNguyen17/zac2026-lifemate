@@ -22,3 +22,5 @@ __pycache__/
 # Bí mật
 .env
 kaggle.json
+# Unsloth tự sinh khi import (code trainer đã biên dịch)
+unsloth_compiled_cache/
