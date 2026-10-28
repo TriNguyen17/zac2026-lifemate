@@ -1,0 +1,78 @@
+# Cập nhật cho Huy và Phong
+
+File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
+
+## 29/10/2026 — môi trường CUDA 12.9, đo trên Kaggle T4, bài học từ Zalo AI Summit 2025
+
+### Việc làm ngay (cả hai)
+
+1. Commit việc đang dở trên nhánh của mình.
+2. Lấy `main` mới, đứng ở nhánh của mình (Huy: `huy/asr-v2`, Phong: `phong/agent-zeroshot`): `git fetch origin && git merge origin/main`. Trí đã thử merge `huy/asr-v2` với `main`: không xung đột.
+3. Cài lại môi trường vì torch đổi sang bản CUDA 12.9 (tải lại khoảng 3 GB):
+   - Huy: `uv sync --extra asr --extra dev`
+   - Phong: `uv sync --extra agent --extra dev`
+4. Kiểm tra: `uv run python -c "import torch; print(torch.__version__, torch.cuda.is_available())"` phải in `2.13.0+cu129 True`.
+5. Nếu merge báo xung đột ở `uv.lock`: giữ cả hai phần thay đổi trong `pyproject.toml`, chạy `uv lock` để tạo lại, không sửa tay `uv.lock`.
+
+### Đã thay đổi trong repo
+
+| Thay đổi | Ý nghĩa | Chi tiết |
+|---|---|---|
+| torch, torchvision, torchaudio, torchcodec và vLLM chuyển sang bản CUDA 12.9 | BTC chưa cho biết driver máy chấm; CUDA 13 cần driver từ 580, CUDA 12.9 chạy từ driver 525.60.13 | Hồ sơ mục 2 |
+| `scripts/kaggle_t4.py` | Chạy `predict.py` trên Kaggle T4 bằng một lệnh: kernel private, chạy đúng commit HEAD của nhánh, tải kết quả về `outputs/kaggle/<slug>/`; không cần notebook hay token GitHub trên Kaggle | `HUONG_DAN_NOP_CODE.md` bản 4 |
+| `kaggle_t4.py --env TÊN=GIÁ_TRỊ` | Truyền biến môi trường cho `predict.py` trên Kaggle, vd. `--env LIFEMATE_ASR_BATCH=4` | `--help` của script |
+| Bảng cấu hình an toàn, số đo T4, bài học Zalo AI Summit | Tóm tắt ở dưới | Hồ sơ mục 2, 7, 15 |
+
+### Cấu hình an toàn cả đội dùng chung (đến khi BTC trả lời)
+
+- Mô hình: Qwen3-4B-Instruct-2507 (LLM) và PhoWhisper-medium (ASR), tổng khoảng 4,8B tham số.
+- Kiểu số float16 cho cả ASR và LLM trên mọi máy: T4 không có bf16, còn A30 chạy fp16 nhanh như bf16, nên số đo trên T4 dùng đúng kiểu số của máy chấm.
+- Greedy, temperature 0, seed cố định; vLLM `max_model_len=16384`.
+- Một GPU, xử lý tuần tự từng mẫu; nạp và làm nóng mô hình trước vòng lặp.
+
+### Số đo trên Kaggle T4 (vLLM 0.32, fp16, sau khi làm nóng)
+
+| Phép đo | Kaggle T4 |
+|---|---|
+| ASR PhoWhisper-medium, 634 mẫu public | trung bình 1,98 giây/mẫu, chậm nhất 5,22 giây |
+| Sinh token | 19 token/giây (ngữ cảnh ngắn), 12 token/giây (ngữ cảnh 10k token) |
+| Prefill 10k token: chưa có cache / đã có prefix cache | 42 giây / 0,3 giây |
+| Nạp vLLM / làm nóng | 165 giây / 57 giây |
+| Đỉnh bộ nhớ ASR ở mẫu 13 file audio | 3,9 GB với lô 16 / 2,3 GB với lô 4 |
+
+Prefill chậm vì T4 không có FlashAttention; A30 có nên sẽ nhanh hơn nhiều, Trí sẽ đo lại trên GPU Ampere. Trên T4, vLLM với `gpu_memory_utilization=0.8` chiếm khoảng 11,7 GiB nên ASR lô 16 hết bộ nhớ ở mẫu nhiều audio: chạy chung thì đặt `LIFEMATE_ASR_BATCH=4`.
+
+### Bài học từ Zalo AI Summit 2025 (chi tiết ở Hồ sơ mục 15)
+
+- Vô địch RoadBuddy ZAC 2025 (CtelAI, 0,713) chỉ hơn đội nhì 0,008; bằng điểm thì xét thời gian. Từng điểm và từng giây đều có giá trị.
+- Đội dẫn vòng loại AeroEyes thua khi bay thật vì nhận nhầm. Với LifeMate, một lệnh ghi thừa hay sai làm lệch state hash và mẫu đó mất trọn điểm; private test có app mới, nên chọn thay đổi theo điểm phần unseen của val chứ không theo điểm public.
+- Zalo dùng mô hình nhỏ fine-tune cho sản phẩm thật: mô hình 3B/7B làm phân loại ý định và trích xuất thông tin ngang mô hình 70B; mọi mô hình NLP trong trợ lý giọng nói Kiki Auto chỉ khoảng 0,1B tham số.
+- Dữ liệu train của Zalo do LLM lớn sinh, LLM tự kiểm rồi người kiểm lại; luôn có một lớp luật để sửa nhanh ca lỗi và một bước kiểm tra trước khi trả kết quả.
+- Đổi một chữ trong prompt hay đổi phiên bản mô hình là kết quả có thể đổi: chấm lại đủ 300 mẫu val sau mỗi thay đổi.
+
+### Việc của Huy (A)
+
+- Tiếp tục `huy/asr-v2` (chuẩn hóa số), mục tiêu WER dưới 20%.
+- Tách WER theo giọng thật và giọng tổng hợp, theo vùng miền nếu dữ liệu có nhãn.
+- Rà các mô hình ASR mới: giấy phép OSI, công bố trước 26/10/2026, cả hệ dưới 6B tham số (LLM đã chiếm khoảng 4B); so với PhoWhisper-medium trên 300 mẫu val.
+- Khi sinh audio bằng TTS, dùng giọng cả 3 miền.
+- ASR chạy chung GPU với vLLM: khi ghép G1, Trí đặt `LIFEMATE_ASR_BATCH=4`. Nếu đổi cách gom lô trong `asr.py`, giữ đỉnh bộ nhớ ở mẫu 13 file không quá khoảng 2,5 GB.
+- Đo trên Kaggle T4 (cần Trí thêm bạn vào dataset Kaggle trước): `uv run python scripts/kaggle_t4.py --split train --ids analysis/splits/val_ids.txt --slug lifemate-t4-val-huy --no-smoke`.
+
+### Việc của Phong (B)
+
+- Sáng 29/10: push `phong/agent-zeroshot`, mở Pull Request theo mẫu, nhắn Trí. Chỉ sửa `lifemate/agent.py` và file trong `analysis/`.
+- LLM dùng `dtype="float16"`. Nên thay `gpu_memory_utilization` bằng `kv_cache_memory_bytes` khoảng 2,5 GiB (đủ 16.384 token) để vLLM chiếm cùng một lượng bộ nhớ trên T4 và A30.
+- `warmup()` chạy thử một prompt dài và một lượt sinh, để Triton biên dịch kernel trước khi tính giờ từng mẫu.
+- Prompt: chỉ đưa tool của app đã cài, nén schema, phần chung cố định ở đầu để trúng prefix cache, giới hạn số token sinh mỗi bước.
+- Chạy val trên Kaggle thêm `--env LIFEMATE_ASR_BATCH=4`.
+- Giai đoạn 2 (LoRA): dữ liệu chưng cất từ LLM lớn, kiểm tự động bằng schema tool (`env.validate` với app có trong `zaic_tools`), người xem ngẫu nhiên vài chục mẫu trước khi train; xem thêm các bộ tool-calling công khai ở Hồ sơ mục 11 (ToolACE, APIGen-MT). Không dùng mẫu public hay private test để train (luật 4).
+- Rà các LLM dưới 5B mới (OSI, công bố trước 26/10/2026) xem có bản nào tốt hơn Qwen3-4B-Instruct-2507.
+
+### Mốc gần nhất
+
+| Ngày | Việc |
+|---|---|
+| 29/10 | Phong mở PR agent zero-shot; Trí chấm trên transcript đúng và transcript ASR, đo bộ nhớ chung |
+| 30/10 | Trí ghép ASR + agent, chạy public test trên Kaggle T4, nộp lần đầu (G1) |
+| 31/10 → 6/11 | Giai đoạn 2: Huy giảm WER, Phong LoRA và nén schema; đóng băng tính năng ngày 6/11 (G2) |
