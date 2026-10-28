@@ -1,6 +1,6 @@
 # Hướng dẫn nộp code — đội LifeMate (ZAC 2026)
 
-Gửi Huy (ASR) và Phong (Agent). Cập nhật 28/10/2026, bản 3. Bản này nằm trong repo ở `docs/`: chạy `git pull` để lấy bản mới nhất, không cần chờ Trí gửi file.
+Gửi Huy (ASR) và Phong (Agent). Cập nhật 28/10/2026, bản 4. Bản này nằm trong repo ở `docs/`: chạy `git pull` để lấy bản mới nhất, không cần chờ Trí gửi file.
 
 **Tóm tắt:** mỗi người làm trên **một nhánh git riêng**, chỉ sửa **file của mình**, push lên repo GitHub chung rồi mở Pull Request. Trí kéo code về, chấm trên tập validation, ghép hai phần và nộp. **Không gửi dữ liệu, transcript hay file lớn qua Zalo hoặc git.**
 
@@ -16,6 +16,16 @@ bash setup.sh asr      # Huy
 bash setup.sh agent    # Phong
 uv run hf auth login   # token Write của bạn trên Hugging Face
 ```
+
+**28/10 — cả đội chuyển sang torch và vLLM bản CUDA 12.9** (trước là CUDA 13). Lý do: BTC chưa cho biết driver của máy chấm; CUDA 13 cần driver NVIDIA ≥ 580, còn CUDA 12.9 chạy được trên driver cũ hơn nhiều. Sau khi `git pull` (hoặc merge `main` vào nhánh của bạn), cài lại một lần, máy sẽ tải lại torch khoảng 3 GB:
+
+```bash
+uv sync --extra asr --extra dev      # Huy
+uv sync --extra agent --extra dev    # Phong
+uv run python -c "import torch; print(torch.__version__, torch.cuda.is_available())"   # phải thấy 2.13.0+cu129 True
+```
+
+Nếu merge báo xung đột ở `uv.lock`: giữ cả hai phần thay đổi trong `pyproject.toml`, rồi chạy `uv lock` để tạo lại `uv.lock` (không sửa tay `uv.lock`).
 
 **Dữ liệu** đặt ở thư mục **bên cạnh** repo, đúng đường dẫn này (mọi lệnh trong repo đều dùng nó):
 
@@ -35,7 +45,7 @@ uv run kaggle datasets download mattmoon31/zac2026-lifemate-data -p ../data/life
 ls ../data/lifemate/train+public_test     # phải thấy train/ và public_test/
 ```
 
-Trong notebook Kaggle: bấm **Add Input → Your Datasets / Shared with you → zac2026-lifemate-data**, dữ liệu nằm ở `/kaggle/input/zac2026-lifemate-data/`.
+Trong notebook Kaggle: bấm **Add Input → Your Datasets / Shared with you → zac2026-lifemate-data**, dữ liệu nằm ở `/kaggle/input/datasets/mattmoon31/zac2026-lifemate-data/` (Kaggle bản cũ: `/kaggle/input/zac2026-lifemate-data/`).
 
 | Ai | Cần phần nào |
 |---|---|
@@ -119,6 +129,19 @@ Thư viện mới: (nếu có)
 Đã kiểm theo 11 luật trong CLAUDE.md: có / chưa
 Ghi chú: ...
 ```
+
+### Đo trên Kaggle T4 bằng một lệnh
+
+Thời gian đo trên Kaggle T4 là số chính thức của đội (T4 chậm hơn máy chấm). Không cần tạo notebook hay lưu token GitHub trên Kaggle: lệnh dưới đây đóng gói code ở **commit hiện tại của nhánh bạn**, đẩy một kernel **private** lên tài khoản Kaggle của bạn (GPU T4, gắn sẵn dataset của đội), cài đúng thư viện như Docker, chạy `predict.py` rồi tải kết quả về `outputs/kaggle/<tên kernel>/`.
+
+```bash
+git commit ...                                   # Kaggle chạy đúng commit HEAD, nên commit trước
+uv run python scripts/kaggle_t4.py --split train --ids analysis/splits/val_ids.txt --slug lifemate-t4-val-<tên bạn> --no-smoke
+uv run python analysis/scorer.py --root ../data/lifemate/train+public_test \
+    --submission outputs/kaggle/lifemate-t4-val-<tên bạn>/submission.jsonl --ids analysis/splits/val_ids.txt
+```
+
+Cần sẵn: đã nhận lời mời vào dataset `mattmoon31/zac2026-lifemate-data`, `uv run kaggle config view` ra đúng tài khoản của bạn, và tài khoản Kaggle đã xác minh số điện thoại (để dùng GPU và Internet). Mỗi lần chạy mất khoảng 4 phút đầu để cài thư viện và tải mô hình; ví dụ 28/10, 634 mẫu public chỉ có ASR mất 26 phút tổng cộng. Dòng tổng kết thời gian nằm trong `predict.log` và `run_info.json`; chép số đó vào mô tả Pull Request.
 
 ---
 
