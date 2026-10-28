@@ -26,6 +26,9 @@ MODEL = os.environ.get("LIFEMATE_LLM", "Qwen/Qwen3-4B-Instruct-2507")
 SEED = 2026
 MAX_MODEL_LEN = 16384           # luật 10
 MAX_NEW_TOKENS = 384            # một lượt sinh: vài <tool_call> hoặc chữ "XONG"
+MIN_NEW_TOKENS = 48             # còn ít giờ hơn mức đủ sinh một <tool_call> thì dừng
+DECODE_TPS = 12.0               # token/giây khi sinh trên T4 ở ngữ cảnh 10K (mục 7 Hồ sơ); máy chấm A30 nhanh hơn
+KV_SPARE_TOKENS = 1024          # KV cache = MAX_MODEL_LEN + phần dư, không chiếm theo % GPU để chừa chỗ cho ASR
 STEP_RESERVE = 3072             # token chừa cho các bước trong mẫu (lời gọi + kết quả tool)
 MAX_STEPS = 8                   # số lượt sinh tối đa mỗi mẫu (mục 5, quyết định 3)
 RESULT_CHARS = 4000             # cắt kết quả tool trong mẫu trước khi đưa lại cho LLM
@@ -151,9 +154,16 @@ class _LLMBackend:
                     raise
             else:
                 self.kind = "vllm"
+                # ASR nạp trước và dùng chung GPU: gpu_memory_utilization=0.8 làm Whisper hết bộ nhớ trên T4 (70/300
+                # mẫu, 28/10). Đặt KV cache đúng cỡ cần cho một chuỗi 16K, chạy một chuỗi mỗi lần, prefill theo khúc
+                # 4096 token để giảm bộ nhớ activation; phần còn lại của GPU để cho ASR.
+                from transformers import AutoConfig
+                cfg = AutoConfig.from_pretrained(model)
+                head_dim = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
+                kv_bytes = 2 * cfg.num_hidden_layers * cfg.num_key_value_heads * head_dim * 2  # K và V, fp16
                 self.llm = LLM(model=model, dtype="half", max_model_len=MAX_MODEL_LEN, seed=SEED,
-                               enable_prefix_caching=True,
-                               gpu_memory_utilization=float(os.environ.get("LIFEMATE_GPU_UTIL", "0.8")))
+                               enable_prefix_caching=True, max_num_seqs=1, max_num_batched_tokens=4096,
+                               kv_cache_memory_bytes=kv_bytes * (MAX_MODEL_LEN + KV_SPARE_TOKENS))
                 self.sampling = lambda n: SamplingParams(temperature=0, max_tokens=n, seed=SEED)
                 return
         import torch
@@ -169,17 +179,18 @@ class _LLMBackend:
         text = self.tok.apply_chat_template(messages, tools=tools, add_generation_prompt=True, tokenize=False)
         return self.tok(text, add_special_tokens=False)["input_ids"]
 
-    def generate(self, ids: list[int], max_new_tokens: int = MAX_NEW_TOKENS) -> str:
+    def generate(self, ids: list[int], max_new_tokens: int = MAX_NEW_TOKENS) -> tuple[str, int]:
+        """Trả về (văn bản sinh ra, số token sinh ra)."""
         if self.kind == "vllm":
             from vllm.inputs import TokensPrompt
             out = self.llm.generate(TokensPrompt(prompt_token_ids=ids), self.sampling(max_new_tokens), use_tqdm=False)
-            return out[0].outputs[0].text
+            return out[0].outputs[0].text, len(out[0].outputs[0].token_ids)
         import torch
         inputs = torch.tensor([ids], device=self.model.device)
         with torch.no_grad():
             out = self.model.generate(input_ids=inputs, attention_mask=torch.ones_like(inputs), do_sample=False,
                                       max_new_tokens=max_new_tokens, pad_token_id=self.tok.pad_token_id)
-        return self.tok.decode(out[0, len(ids):], skip_special_tokens=True)
+        return self.tok.decode(out[0, len(ids):], skip_special_tokens=True), out.shape[1] - len(ids)
 
 
 def get_llm() -> _LLMBackend:
@@ -302,14 +313,17 @@ def run_agent(transcript: str, context: dict, history: list[dict], env, deadline
     gen_time = 0.0
 
     for _ in range(MAX_STEPS):
-        # Không bắt đầu lượt sinh mới nếu lượt trước cho thấy sẽ vượt hạn chót (luật 9)
-        if time.monotonic() + gen_time >= deadline or len(ids) + MAX_NEW_TOKENS > MAX_MODEL_LEN:
+        # Không bắt đầu lượt sinh mới nếu lượt trước cho thấy sẽ vượt hạn chót, và chỉ cho sinh số token kịp xong
+        # trước hạn chót theo tốc độ đo được (một lượt sinh dài không ngắt giữa chừng được; luật 9)
+        remaining = deadline - time.monotonic()
+        max_new = min(MAX_NEW_TOKENS, int((remaining - 1.0) * DECODE_TPS))
+        if remaining <= gen_time or max_new < MIN_NEW_TOKENS or len(ids) + max_new > MAX_MODEL_LEN:
             return
         t0 = time.monotonic()
-        out = llm.generate(ids)
+        out, n_out = llm.generate(ids, max_new)
         calls = parse_tool_calls(out)
         gen_time = time.monotonic() - t0
-        TRACE.append({"out": out, "s": round(gen_time, 2)})
+        TRACE.append({"out": out, "s": round(gen_time, 2), "n": n_out, "max_new": max_new})
         if not calls:  # XONG, hoặc không đọc được lời gọi nào
             return
 
