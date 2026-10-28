@@ -3,6 +3,7 @@
     uv run python scripts/kaggle_t4.py --split public_test                                  # file nộp public (mốc G1)
     uv run python scripts/kaggle_t4.py --split train --ids analysis/splits/val_ids.txt      # đo trên 300 mẫu val
     uv run python scripts/kaggle_t4.py --split public_test --fetch                          # chỉ tải lại kết quả lần chạy trước
+    uv run python scripts/kaggle_t4.py --split train --smoke-only --slug lifemate-t4-vllm   # chỉ đo vLLM + ASR (bộ nhớ, tốc độ)
 
 Cách làm: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel Kaggle private, chạy trên
 GPU T4 với Kaggle Dataset private của đội. Trên Kaggle, script cài đúng thư viện nhóm infer theo uv.lock (giống Docker),
@@ -59,22 +60,33 @@ def main():
     llm = LLM(model="Qwen/Qwen3-4B-Instruct-2507", dtype="half", max_model_len=16384, gpu_memory_utilization=gmu,
               enable_prefix_caching=True, seed=2026)
     res["llm_load_s"], res["used_after_llm_gb"] = round(time.monotonic() - t, 1), gb()
-    sp = SamplingParams(temperature=0, max_tokens=128)
     tok = llm.get_tokenizer()
     catalog = open(glob.glob(f"{data}/*_tools_catalog.json")[0], encoding="utf-8").read()
-    long_ctx = tok.decode(tok(catalog)["input_ids"][:10000])  # khoảng 10k token, cỡ một prompt có schema tool
-    user = {"role": "user", "content": "Bật đèn phòng khách giúp tôi."}
-    cases = [("short", [user]), ("short_again", [user]),
-             ("long_10k", [{"role": "system", "content": "Danh sách tool:\n" + long_ctx}, user]),
-             ("long_10k_prefix_cached", [{"role": "system", "content": "Danh sách tool:\n" + long_ctx}, user])]
-    texts = {}
-    for name, msgs in cases:
+    ctx = tok.decode(tok(catalog)["input_ids"][:10000])  # khoảng 10k token, cỡ một prompt có schema tool
+    msgs = lambda head, q: ([{"role": "system", "content": head + ctx}] if head else []) + [{"role": "user", "content": q}]
+    decode = SamplingParams(temperature=0, max_tokens=128, ignore_eos=True)
+    prefill = SamplingParams(temperature=0, max_tokens=1)
+
+    def timed(name, m, sp):
         t = time.monotonic()
-        o = llm.chat(msgs, sp, use_tqdm=False)[0]
+        o = llm.chat(m, sp, use_tqdm=False)[0]
         res[name] = {"s": round(time.monotonic() - t, 2), "prompt_tokens": len(o.prompt_token_ids),
                      "out_tokens": len(o.outputs[0].token_ids)}
-        texts[name] = o.outputs[0].text
-    res["greedy_same_output"] = texts["short"] == texts["short_again"] and texts["long_10k"] == texts["long_10k_prefix_cached"]
+        return o.outputs[0].text
+
+    # Lượt đầu của mỗi kiểu (decode, prefill dài, prefill có prefix cache) phải biên dịch kernel Triton;
+    # agent.warmup() cũng nên chạy đủ các kiểu này để thời gian biên dịch không rơi vào mẫu đầu tiên
+    t = time.monotonic()
+    for m, sp in [(msgs("", "Xin chào"), decode), (msgs("A: ", "Bật đèn"), prefill), (msgs("A: ", "Tắt đèn"), prefill),
+                  (msgs("A: ", "Mở cửa"), decode)]:
+        llm.chat(m, sp, use_tqdm=False)
+    res["warmup_s"] = round(time.monotonic() - t, 1)
+    a = timed("decode_128_short", msgs("", "Bật đèn phòng khách giúp tôi."), decode)
+    b = timed("decode_128_short_again", msgs("", "Bật đèn phòng khách giúp tôi."), decode)
+    timed("prefill_10k_cold", msgs("B: ", "Bật đèn phòng khách giúp tôi."), prefill)  # "B: " khác "A: " nên không trúng cache
+    timed("prefill_10k_prefix_cached", msgs("B: ", "Tắt quạt phòng ngủ."), prefill)
+    timed("decode_128_at_10k", msgs("B: ", "Đặt xe về nhà."), decode)
+    res["greedy_same_output"] = a == b
     res["peak_used_gb"] = gb()
     json.dump(res, open(out, "w", encoding="utf-8"), indent=1)
     print(json.dumps(res, indent=1))
@@ -120,16 +132,17 @@ try:
     data = os.path.dirname(cats[0])
     info["data"] = data
     ids = ["--ids", CFG["ids"]] if CFG["ids"] else []
-    info["predict_s"] = run([PY, "scripts/predict.py", "--data", data, "--out", f"{OUT}/submission.jsonl", *ids, *CFG["predict_args"]],
-                            log=f"{OUT}/predict.log", env=OFFLINE, cwd=SRC)
-    summary = [l for l in open(f"{OUT}/predict.log", encoding="utf-8") if " dòng -> " in l]
-    info["predict_summary"] = summary[-1].strip() if summary else None
-    try:
-        run([PY, "-m", "zaic_tools", "--split", CFG["split"], "--root", "..", "--validate", f"{OUT}/submission.jsonl"],
-            log=f"{OUT}/validate.log", env=OFFLINE, cwd=data)
-        info["validate"] = "ok"
-    except RuntimeError as e:
-        info["validate"] = str(e)
+    if not CFG["smoke_only"]:
+        info["predict_s"] = run([PY, "scripts/predict.py", "--data", data, "--out", f"{OUT}/submission.jsonl", *ids, *CFG["predict_args"]],
+                                log=f"{OUT}/predict.log", env=OFFLINE, cwd=SRC)
+        summary = [l for l in open(f"{OUT}/predict.log", encoding="utf-8") if " dòng -> " in l]
+        info["predict_summary"] = summary[-1].strip() if summary else None
+        try:
+            run([PY, "-m", "zaic_tools", "--split", CFG["split"], "--root", "..", "--validate", f"{OUT}/submission.jsonl"],
+                log=f"{OUT}/validate.log", env=OFFLINE, cwd=data)
+            info["validate"] = "ok"
+        except RuntimeError as e:
+            info["validate"] = str(e)
 
     if CFG["smoke"]:
         open("/tmp/smoke.py", "w", encoding="utf-8").write(SMOKE)
@@ -166,7 +179,7 @@ def build(args, user: str, kernel_dir: Path) -> str:
         raise SystemExit(f"Không thấy {args.ids} trong repo")
     tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
     cfg = {"commit": commit, "split": args.split, "ids": args.ids, "predict_args": args.predict_args.split(),
-           "smoke": not args.no_smoke, "gmu": args.gmu}
+           "smoke": not args.no_smoke, "smoke_only": args.smoke_only, "gmu": args.gmu}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
@@ -188,6 +201,7 @@ def main():
     ap.add_argument("--predict-args", default="", help="tham số thêm cho predict.py, vd. \"--time-limit 20\"")
     ap.add_argument("--gmu", type=float, default=0.8, help="gpu_memory_utilization khi nạp thử vLLM")
     ap.add_argument("--no-smoke", action="store_true", help="bỏ bước nạp thử vLLM + ASR")
+    ap.add_argument("--smoke-only", action="store_true", help="chỉ nạp thử vLLM + ASR, không chạy predict.py")
     ap.add_argument("--allow-dirty", action="store_true")
     ap.add_argument("--fetch", action="store_true", help="không đẩy kernel mới, chỉ chờ và tải kết quả")
     ap.add_argument("--max-wait", type=float, default=4, help="giờ chờ tối đa")
