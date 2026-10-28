@@ -11,13 +11,17 @@ dependencies = [
 [project.optional-dependencies]
 # Chạy trong Docker lúc nộp bài (Trí đóng gói)
 infer = [
-  "vllm",
+  "vllm==0.32.0",
+  "torch==2.13.0",  # khai báo trực tiếp để lấy bản cu129 (xem [tool.uv.sources])
+  "torchvision",
   "faster-whisper",
   "ctranslate2",
   "transformers",
 ]
 # Huy: fine-tune và đánh giá ASR
 asr = [
+  "torch",
+  "torchvision",
   "transformers",
   "datasets",
   "peft",
@@ -31,6 +35,8 @@ asr = [
 # Phong: LoRA cho Qwen3-4B
 agent = [
   "unsloth>=2026.1",
+  "torch",
+  "torchvision",
   "transformers",
   "datasets",
   "peft",
@@ -55,3 +61,18 @@ dev = [
 conflicts = [
   [{ extra = "agent" }, { extra = "infer" }],
 ]
+# Cả đội (WSL), Kaggle và Docker đều là Linux x86_64; wheel vLLM bên dưới chỉ có cho nền này
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+# Mặc định an toàn khi BTC chưa cho biết driver máy chấm: CUDA 12.9 thay vì CUDA 13 (bản trên PyPI).
+# CUDA 13 cần driver NVIDIA >= 580; CUDA 12.x chạy được trên driver >= 525 nhờ tương thích phiên bản phụ.
+# vLLM 0.32.0 chỉ có bản cu129 và cu130; torch 2.13.0 có cu126, cu129, cu130. torchaudio 2.11.0 chỉ có trên PyPI.
+[[tool.uv.index]]
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu129" }
+torchvision = { index = "pytorch-cu129" }
+vllm = { url = "https://github.com/vllm-project/vllm/releases/download/v0.32.0/vllm-0.32.0+cu129-cp38-abi3-manylinux_2_28_x86_64.whl" }
