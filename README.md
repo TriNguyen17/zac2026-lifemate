@@ -24,7 +24,7 @@ python3 analysis/scorer.py --root $D --submission outputs/val.jsonl --ids analys
 ```
 
 Trong Docker chạy `python3 scripts/predict.py` (mặc định đọc `/data`, ghi `result/submission.jsonl`).
-Pipeline: `lifemate/asr.py` (`transcribe`, Huy) → `lifemate/agent.py` (`run_agent`, Phong). Cả hai đang là khung trả về rỗng.
+Pipeline: `lifemate/asr.py` (`transcribe`, Huy) → `lifemate/agent.py` (`run_agent`, Phong). ASR đã có (PhoWhisper-medium, PR #1); agent đang là khung không gọi tool.
 
 ## Cấu trúc
 
