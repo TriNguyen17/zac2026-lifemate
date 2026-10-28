@@ -82,6 +82,7 @@ def main():
     sys.path.insert(0, str(split_dir))
     from zaic_tools import ToolEnv
 
+    from lifemate import agent
     from lifemate.agent import run_agent
     from lifemate.asr import transcribe
 
@@ -91,6 +92,19 @@ def main():
         items = [it for it in items if it["id"] in wanted]
     # Catalog tool của split: file công khai cạnh <split>.jsonl, không thuộc <split>_environment/ (luật 1)
     catalog = json.load(open(split_dir / f"{split}_tools_catalog.json", encoding="utf-8"))
+
+    # Nạp mô hình trước vòng lặp để thời gian nạp không bị tính vào mẫu đầu tiên (luật 9).
+    # ASR: chạy thử một file audio; agent: gọi agent.warmup() nếu Phong có viết hàm đó (vd. nạp LLM/vLLM).
+    load_start = time.monotonic()
+    for name, warm in (("ASR", lambda: transcribe([str(split_dir / items[0]["audio"])]) if items else None),
+                       ("agent", getattr(agent, "warmup", None))):
+        if warm is None:
+            continue
+        try:
+            warm()
+        except Exception:
+            print(f"Nạp trước {name} lỗi, sẽ nạp lại ở mẫu đầu tiên:\n{traceback.format_exc()}", file=sys.stderr)
+    load_time = time.monotonic() - load_start
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -126,7 +140,7 @@ def main():
 
     slow = sum(t > args.time_limit for t in times)
     lost = sum(t > 30 for t in times)  # BTC cho 0 điểm khi một mẫu vượt 30 giây
-    print(f"{len(items)} dòng -> {out} | split={split} | lỗi {errors} | "
+    print(f"{len(items)} dòng -> {out} | split={split} | nạp mô hình {load_time:.1f}s | lỗi {errors} | "
           f"thời gian/mẫu TB {sum(times) / max(len(times), 1):.2f}s, chậm nhất {max(times, default=0):.2f}s, "
           f"vượt {args.time_limit:g}s {slow}, vượt 30s (mất điểm) {lost}")
 
