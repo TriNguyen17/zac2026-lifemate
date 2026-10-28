@@ -30,6 +30,7 @@ Pipeline: `lifemate/asr.py` (`transcribe`, Huy) → `lifemate/agent.py` (`run_ag
 
 | Thư mục | Nội dung |
 |---|---|
+| `docs/` | Kế hoạch, giải thích đề, hướng dẫn nộp code (bản sao, chỉ đọc) |
 | `lifemate/` | Code giải pháp: `asr.py` (Huy), `agent.py` (Phong) |
 | `scripts/` | Script chạy và nộp bài (`predict.py`, Trí) |
 | `analysis/` | Phân tích và chấm local trên train (không import vào code suy luận) |

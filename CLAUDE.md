@@ -14,6 +14,9 @@ Nếu một yêu cầu có thể vi phạm điều nào dưới đây, dừng l�
 10. Tất định: cố định seed Python/NumPy/PyTorch, greedy (temperature 0) cho cả LLM và ASR; Whisper chỉ truyền `temperature=0` (không dùng dãy fallback). vLLM `max_model_len=16384` (luật: ngữ cảnh LLM tối đa 16.384 token).
 11. Không gán cứng tên split hay đường dẫn: BTC gắn thư mục private test vào `/data`, lấy kết quả ở `result/submission.jsonl`. Tự nhận split từ `*_tools_catalog.json`; `ToolEnv` cần `<root>/<split>/<split>_environment/<id>/state.json`.
 
+## Tài liệu đội
+- `docs/` chứa bản sao kế hoạch của đội (`Ho-so-chien-luoc.md`: luật, phân công, timeline, checklist), giải thích đề (`LifeMate-de-hieu.md`) và hướng dẫn nộp code (`HUONG_DAN_NOP_CODE.md`). Đọc khi cần bối cảnh; không sửa trực tiếp, tài liệu gốc do Trí cập nhật rồi push lại.
+
 ## Môi trường
 - Môi trường quản lý bằng uv. Chạy Python bằng `uv run ...`; thêm thư viện bằng `uv add` rồi commit `uv.lock`.
 - Extras: `asr` (Huy, Speech), `agent` (Phong, Agent), `infer` (Docker, Trí), `dev` (cả đội). `agent` và `infer` không cài chung.
