@@ -3,7 +3,8 @@
 Hợp đồng giao cho người khác (mục 6 của Hồ sơ chiến lược): transcribe(paths) -> list[str], cùng thứ tự với paths.
 - Mô hình mặc định vinai/PhoWhisper-medium (BSD-3-Clause) qua Transformers, fp16 trên GPU. Đổi mô hình bằng biến môi
   trường LIFEMATE_ASR_MODEL: tên trên Hugging Face (đã có trong cache) hoặc thư mục cục bộ (vd. thư mục mô hình trong Docker).
-  LIFEMATE_ASR_DTYPE=float32 cho GPU không có tensor core (GTX 16xx); LIFEMATE_ASR_BATCH đặt số file mỗi lô.
+  LIFEMATE_ASR_DTYPE=float32 cho GPU không có tensor core (GTX 16xx); LIFEMATE_ASR_BATCH đặt số file mỗi lô;
+  LIFEMATE_ASR_NORMALIZE=1 đổi số đọc bằng chữ sang chữ số (normalize_numbers).
 - Luật 10: greedy (num_beams=1, do_sample=False) với một giá trị temperature=0.0, không dùng dãy fallback; cố định seed.
 - Luật 5: chỉ đọc mô hình từ cache/thư mục cục bộ (local_files_only), không gọi Internet.
 - Chỉ nhận đường dẫn audio; không đọc audio_text, label hay bất kỳ file nào trong <split>_environment/ (luật 1, 4).
@@ -22,6 +23,16 @@ DTYPE = os.environ.get("LIFEMATE_ASR_DTYPE", "float16")
 SEED = 2026
 SAMPLING_RATE = 16_000
 MAX_SHORTFORM = 30 * SAMPLING_RATE  # Whisper nghe một lần tối đa 30 giây; dài hơn thì chạy long-form
+# Đổi số đọc bằng chữ sang chữ số theo kiểu câu gốc của train ("500 nghìn", "8 giờ kém 15", "26 độ"); xem normalize_numbers
+NORMALIZE = os.environ.get("LIFEMATE_ASR_NORMALIZE", "0") == "1"
+
+_DIGIT = {"không": 0, "một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "lăm": 5,
+          "sáu": 6, "bảy": 7, "tám": 8, "chín": 9}
+_AFTER_DIGIT_ONLY = {"mốt", "tư", "lăm"}  # chỉ là số khi đứng sau chữ số khác: "hai mươi mốt", "chín lăm"
+_STRUCT = {"mười", "mươi", "trăm", "lẻ", "linh"}
+_SCALE = {"nghìn", "ngàn", "triệu", "tỷ", "tỉ"}
+_UNIT = {"giờ", "phút", "giây", "độ", "rưỡi", "rưởi"}
+_PUNCT = ".,!?;:…\"'()"
 
 _model = None
 _processor = None
@@ -72,6 +83,97 @@ def _generate(model, processor, audios: list[np.ndarray], long_form: bool) -> li
     return [text.strip() for text in processor.batch_decode(ids, skip_special_tokens=True)]
 
 
+def _under_1000(ws: list[str]) -> int | None:
+    """Giá trị một cụm số dưới 1000 ("hai trăm lẻ năm", "bốn mươi lăm", nói tắt "chín lăm"); None nếu không chắc."""
+    d = [_DIGIT.get(w) for w in ws]
+    n, i = 0, 0
+    if len(ws) >= 2 and ws[1] == "trăm" and d[0] is not None and ws[0] not in _AFTER_DIGIT_ONLY:
+        n, i = 100 * d[0], 2
+    rest, rd = ws[i:], d[i:]
+    if not rest:
+        return n if i else None
+    if rest[0] in ("lẻ", "linh"):
+        return n + rd[1] if i and len(rest) == 2 and rd[1] else None
+    if rest[0] == "mười":
+        if len(rest) == 1:
+            return n + 10
+        return n + 10 + rd[1] if len(rest) == 2 and rd[1] is not None else None
+    if len(rest) >= 2 and rest[1] == "mươi" and rd[0] is not None and rd[0] > 1 and rest[0] not in _AFTER_DIGIT_ONLY:
+        if len(rest) == 2:
+            return n + 10 * rd[0]
+        return n + 10 * rd[0] + rd[2] if len(rest) == 3 and rd[2] is not None else None
+    if i or rest[0] in _AFTER_DIGIT_ONLY or rd[0] is None:  # "hai trăm năm" (205 hay 250?) để nguyên
+        return None
+    if len(rest) == 1:
+        return rd[0]
+    if len(rest) == 2 and rd[0] and rd[1] is not None:  # nói tắt: "chín lăm" = 95, "hai sáu độ" = 26
+        return 10 * rd[0] + rd[1]
+    return None
+
+
+def _wrap(toks: list[str], a: int, b: int, s: str) -> str:
+    """Thay toks[a:b] bằng s, giữ dấu câu dính ở đầu và cuối cụm."""
+    first, last = toks[a], toks[b - 1]
+    return first[: len(first) - len(first.lstrip(_PUNCT))] + s + last[len(last.rstrip(_PUNCT)):]
+
+
+def _segment(toks: list[str], cores: list[str], a: int, b: int) -> list[str]:
+    out = []
+    while a < b and (cores[a] in _AFTER_DIGIT_ONLY or cores[a] in ("lẻ", "linh", "mươi")):
+        out.append(toks[a])  # "thứ tư", "ngày mốt", "tiền lẻ": không mở đầu một số
+        a += 1
+    if a == b:
+        return out
+    seg = cores[a:b]
+    value = _under_1000(seg)
+    open_end = b < len(toks) and toks[b - 1].rstrip(_PUNCT) == toks[b - 1]
+    f = cores[b] if open_end else ""
+    f2 = cores[b + 1] if open_end and b + 1 < len(toks) else ""
+    percent = f == "phần" and f2 == "trăm"
+    if any(w in _STRUCT for w in seg):
+        convert = not (seg[-1] == "trăm" and f in ("rưỡi", "rưởi"))  # "một trăm rưỡi" để nguyên
+    elif len(seg) == 2:  # "hai ba ngày" là khoảng 2–3 ngày, chỉ đổi khi chắc là một số
+        convert = seg[1] in _AFTER_DIGIT_ONLY or f == "độ" or percent
+    else:
+        convert = f in _SCALE or f in _UNIT or percent
+    if value is None or not convert:
+        return out + toks[a:b]
+    return out + [_wrap(toks, a, b, str(value))]
+
+
+def normalize_numbers(text: str) -> str:
+    """Đổi số đọc bằng chữ sang chữ số, giữ nguyên đơn vị như câu gốc của train hay viết:
+    "năm trăm nghìn" -> "500 nghìn", "hai triệu năm trăm nghìn" -> "2 triệu 500 nghìn",
+    "tám giờ kém mười lăm" -> "8 giờ kém 15", "bốn lăm phút" -> "45 phút", "sáu rưỡi" -> "6 rưỡi".
+    Chỉ đổi khi chắc là số: cụm có mười/mươi/trăm/lẻ, số nói tắt có mốt/tư/lăm, hoặc một chữ số đứng trước
+    nghìn/triệu/tỷ, giờ/phút/giây/độ/rưỡi, phần trăm. "ba" (bố), "năm nay", "một chút", "thứ tư" giữ nguyên.
+    Dãy từ 7 chữ số trở lên (số điện thoại đọc từng số) ghép thành một số. Luật viết tay, không học từ dữ liệu test."""
+    toks = text.split()
+    cores = [t.strip(_PUNCT).lower() for t in toks]
+    is_num = [c in _DIGIT or c in _STRUCT for c in cores]
+    out, i = [], 0
+    while i < len(toks):
+        if not is_num[i]:
+            out.append(toks[i])
+            i += 1
+            continue
+        j = i + 1  # cụm từ số liên tiếp, dừng sau từ có dấu câu
+        while j < len(toks) and is_num[j] and toks[j - 1].rstrip(_PUNCT) == toks[j - 1]:
+            j += 1
+        if j - i >= 7 and all(cores[k] in _DIGIT for k in range(i, j)):
+            out.append(_wrap(toks, i, j, "".join(str(_DIGIT[cores[k]]) for k in range(i, j))))
+        else:
+            k = i
+            for m in range(i, j + 1):  # "không" là phủ định nên tách cụm tại đó và giữ nguyên
+                if m == j or cores[m] == "không":
+                    out += _segment(toks, cores, k, m)
+                    if m < j:
+                        out.append(toks[m])
+                    k = m + 1
+        i = j
+    return " ".join(out)
+
+
 def transcribe(paths: list[str]) -> list[str]:
     if not paths:
         return []
@@ -84,4 +186,4 @@ def transcribe(paths: list[str]) -> list[str]:
             batch = group[start:start + BATCH_SIZE]
             for i, text in zip(batch, _generate(model, processor, [audios[i] for i in batch], long_form)):
                 texts[i] = text
-    return texts
+    return [normalize_numbers(t) for t in texts] if NORMALIZE else texts

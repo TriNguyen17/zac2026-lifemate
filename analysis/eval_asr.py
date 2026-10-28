@@ -153,7 +153,7 @@ def main():
     import torch
 
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
-    print(f"\nMô hình {asr.MODEL} | {asr.DTYPE} | lô {asr.BATCH_SIZE} | {gpu}")
+    print(f"\nMô hình {asr.MODEL} | {asr.DTYPE} | lô {asr.BATCH_SIZE} | chuẩn hóa số {'bật' if asr.NORMALIZE else 'tắt'} | {gpu}")
     print(f"{len(items)} mẫu, {n_files} file audio | nạp mô hình {load_time:.1f}s | "
           f"thời gian/mẫu TB {sum(times) / len(times):.2f}s, chậm nhất {max(times):.2f}s | "
           f"TB {sum(times) / n_files:.2f}s/file")
