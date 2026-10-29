@@ -1,10 +1,10 @@
 """Fine-tune PhoWhisper bằng LoRA trên audio train, rồi gộp LoRA vào trọng số gốc.
 
-    uv run python training/finetune_asr.py --root ../data/lifemate/train+public_test --out outputs/ft/large-lora \
+    uv run python training/asr/finetune_asr.py --root ../data/lifemate/train+public_test --out outputs/ft/large-lora \
         --model vinai/PhoWhisper-large --epochs 3
     LIFEMATE_ASR_MODEL=outputs/ft/large-lora/merged uv run python analysis/eval_asr.py --root ../data/lifemate/train+public_test
 
-Trên Kaggle T4 chạy qua training/kaggle_asr.py.
+Trên Kaggle T4 chạy qua training/asr/kaggle_asr.py.
 
 Luật 4: chỉ học từ mẫu train trong --ids (mặc định analysis/splits/train_ids.txt); script dừng nếu có id nào thuộc
 val_ids.txt, và chỉ đọc train.jsonl nên không chạm tới public/private test. Một phần nhỏ của train_ids (--dev-samples)
@@ -24,7 +24,7 @@ import soundfile as sf
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]
 SR = 16_000
 LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"]  # attention + FFN của cả encoder và decoder
 
