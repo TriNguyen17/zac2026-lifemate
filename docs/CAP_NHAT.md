@@ -8,6 +8,8 @@ Mục bên dưới từng ghi "thay `gpu_memory_utilization` bằng `kv_cache_me
 
 Cách đặt đúng: giữ `gpu_memory_utilization` (vd. 0.8, đủ thấp để qua bước kiểm tra khi ASR đã nạp) và đặt thêm `kv_cache_memory_bytes` khoảng 2,5 GiB nếu muốn KV cache cùng cỡ trên T4 và A30. Khi có `kv_cache_memory_bytes`, cỡ KV cache lấy theo giá trị này; `gpu_memory_utilization` chỉ còn dùng cho bước kiểm tra lúc khởi động.
 
+Thêm một đính chính (Huy phát hiện): Qwen3-ASR-1.7B thực tế có 2,04B tham số (HF ghi 2,35B), cộng Qwen3-4B (4,02B) là trên 6B nên vi phạm luật 6. Bản 0.6B hợp lệ nhưng WER gốc 34,5%, kém PhoWhisper-medium. Hồ sơ mục 11 đã sửa. Đội chốt ASR là PhoWhisper-medium + LoRA của Huy (WER val 13,2–13,3%).
+
 ## 29/10/2026 — môi trường CUDA 12.9, đo trên Kaggle T4, bài học từ Zalo AI Summit 2025
 
 ### Việc làm ngay (cả hai)
