@@ -32,7 +32,7 @@ Các đội đầu bảng đạt 95–98 điểm, và ngay ngày đầu mở đ�
 
 Tự xuất báo cáo lỗi trên máy mình (file chứa dữ liệu train, không gửi qua Zalo hay git): `uv run python analysis/error_report.py --root ../data/lifemate/train+public_test --submission <file nộp trên val> --ids analysis/splits/val_ids.txt --out outputs/errors.md`.
 
-Đang đo: cấu hình G1 với `--time-limit 75` (như GPU nhanh gấp khoảng 3 lần T4) để biết bao nhiêu điểm mất chỉ vì T4 chậm. Nếu chênh lệch lớn, khi đo chất lượng trên T4 sẽ dùng thêm `--predict-args "--time-limit 75"` để tách chất lượng khỏi tốc độ; Trí xác nhận sau khi có số.
+Đã đo: cấu hình G1 với `--time-limit 75` được **19,10** (seen 17,52 / unseen 21,50), không mẫu nào chạm 75 giây, so với 16,84 khi giới hạn 25 giây. Vậy T4 chậm chỉ làm mất khoảng 2,3 điểm; phần lớn điểm còn thiếu là do chất lượng agent và ASR. Cách đo từ nay: đo **chất lượng** trên T4 bằng `--predict-args "--time-limit 75"` (gần với máy chấm A30 nhanh hơn), còn **tốc độ** đo riêng bằng giới hạn mặc định 25 giây (đếm số mẫu vượt 30 giây). Ghi cả hai vào `analysis/runs.csv`.
 
 ### Ưu tiên giai đoạn 2 (31/10 → 6/11)
 
