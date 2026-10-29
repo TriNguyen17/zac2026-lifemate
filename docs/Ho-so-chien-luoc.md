@@ -895,3 +895,55 @@ faster-whisper nhận thêm `hotwords` và `initial_prompt`. Đưa vào đó cá
 Mỗi lần nộp public, ghi cả điểm local lẫn điểm public vào bảng theo dõi. Hai điểm tăng giảm cùng chiều thì bộ chấm local đáng tin và đội quyết định được mà không tốn lượt nộp. Lệch nhau thì sửa cách chia validation trước khi làm tiếp.
 
 **Nếu dư thời gian trước G2:** Huy dùng TTS sinh audio cho các câu lệnh của app giả để ASR quen từ vựng mới. Luật thi cho dùng TTS để sinh dữ liệu lúc phát triển, miễn là không dùng khi suy luận.
+
+## 15. Bài học từ Zalo AI Summit 2025 (20/12/2025)
+
+ZAC 2025 cũng xét thời gian khi bằng điểm, và đội vô địch RoadBuddy chỉ hơn đội nhì 0,008 điểm, nên từng điểm và từng giây đều có giá trị. Zalo làm các sản phẩm AI, trong đó có trợ lý giọng nói Kiki, bằng mô hình nhỏ fine-tune trên dữ liệu do LLM lớn sinh rồi kiểm tra lại, đúng hướng đội đang đi. Tóm tắt từ video 3 giờ 30 phút của kênh Tinh tế: chép lời bằng PhoWhisper-medium và đọc slide từ khung hình, nên tên riêng chỉ nghe qua lời nói có thể sai chính tả.
+
+### 15.1 Kết quả ZAC 2025
+
+Năm 2025 có 1.060 đội đăng ký và chỉ 2 đề (trước đó là 3), cả hai đều là bài toán thực tế; có một đội học sinh THPT vào top 5.
+
+| Đề | Bài toán và cách chấm | Đội thắng | Ghi chú |
+| --- | --- | --- | --- |
+| RoadBuddy | Video camera hành trình 5–15 giây (ngày/đêm, nắng/mưa) kèm câu hỏi trắc nghiệm theo luật giao thông Việt Nam; train/public/private khoảng 1.500/500/500 mẫu; chấm độ chính xác, bằng điểm thì xét thời gian | CtelAI 0,713 (2 kỹ sư CMC Telecom, làm khoảng 20 ngày; giải nhất 3.500 USD); BitterSweet 0,705 (nhì, 2.500 USD); top 5 còn baka-uit, AntcoAI, OpenHay | Baseline của BTC (Qwen3-VL-8B) được 48%; đội nhất và nhì cách nhau 0,008 |
+| AeroEyes | Vòng loại 27/10–30/11: tìm vật thể trong video quay từ drone theo 3 ảnh mẫu, chấm IoU trung bình trên các khung hình, mô hình bị giới hạn số tham số và phải chạy trên Jetson của drone. Chung kết 08–12/12: bay thật, chấm thời gian tìm thấy (zoom giữ vật thể 1 giây) | AIO\_C3A; đồng giải nhì IUH\_Alers\_K16 và AEB | Đội dẫn vòng loại (Chuyên Lê Quý Đôn Gia Lai, IoU 0,722, gần gấp đôi đội thứ hai) không thắng: theo BTC, mô hình quá nhạy nên bay thật vài chục giây (hơn 1.000 khung hình) là nhận nhầm cỏ thành vật thể. Đội thắng chỉ đứng thứ 5 ở vòng loại (0,326) |
+
+### 15.2 Giải pháp của top 5 RoadBuddy
+
+Các đội top 5 đều dùng cùng một khung và hơn nhau ở phần cải tiến, theo slide của TS Nguyễn Trường Sơn:
+
+- **Khung:** VLM nhận câu hỏi cùng các khung hình trích từ video rồi chọn đáp án.
+- **Cải tiến:** phát hiện biển báo, đèn bằng YOLO rồi vẽ khung và ghi mô tả lên ảnh trước khi đưa vào VLM; chọn khung hình theo độ giống với câu hỏi (CLIP); nhận diện biển báo bằng embedding tra trong cơ sở dữ liệu, có đội dùng cả bộ biển báo của các năm trước.
+- **Mô hình:** Qwen3-VL-4B fine-tune, Qwen3-VL-8B, YOLO, CLIP, mô hình embedding.
+- **Tốc độ:** lượng tử hóa và chỉ dùng 3–10 khung hình; nhiều đội dò số khung hình tối ưu.
+- **BTC nhận xét:** các đội dùng thành thạo mô hình mới ra được vài tuần; và “làm AI không chỉ là thu dữ liệu, train rồi tính độ chính xác là xong”, mà phải xem kết quả có dùng được ngoài thực tế không (TS Châu Thành Đức).
+
+### 15.3 Zalo làm sản phẩm AI thế nào
+
+LifeMate gần với sản phẩm có thật của Zalo: trợ lý giọng nói Kiki cho ô tô, Kiki Công dân số và tính năng chuyển giọng nói thành văn bản được giới thiệu là nhận được giọng các vùng miền. Hai bài của TS Châu Thành Đức và TS Nguyễn Trường Sơn (Zalo AI) nêu cách họ làm:
+
+- **Mô hình nhỏ fine-tune:** phân loại ý định và trích xuất thông tin dùng mô hình khoảng 3B/7B, cho kết quả ngang mô hình 70B; mọi mô hình NLP trong Kiki Auto chỉ khoảng 0,1B tham số; mô hình nhỏ vẫn giữ khoảng 90–95% chất lượng mô hình lớn. Điều kiện là chọn đúng tác vụ vừa sức mô hình.
+- **Dữ liệu bằng chưng cất:** LLM lớn sinh dữ liệu, LLM tự kiểm, người kiểm lại rồi mới đưa vào train; ngắn hạn dùng PEFT (LoRA) cho từng tác vụ.
+- **Luật đi kèm mô hình:** “AI is not perfect”, nên luôn có một lớp luật để sửa nhanh các ca lỗi (hot-fix) và một bước kiểm tra trước khi trả kết quả.
+- **Kiểm lại sau mọi thay đổi:** đổi một chữ trong prompt hay đổi phiên bản mô hình là kết quả có thể đổi, câu trước đúng có thể thành sai; bài test phải giống cách người dùng thật dùng.
+- **Ít token đầu vào:** chọn đúng ngữ cảnh thay vì nhồi nhiều (context engineering), dùng ít ví dụ mẫu có chọn lọc, chỉ bật thinking hay vòng lặp agent khi thật sự cần.
+- **Tối ưu suy luận (số của Zalo):** lượng tử hóa 8-bit giảm 2–4 lần bộ nhớ, gần như không mất chất lượng; speculative decoding giảm 1,5–2,5 lần độ trễ; FlashAttention nhanh 2–4 lần; prefix caching giảm 10–50 lần thời gian ra token đầu tiên.
+
+### 15.4 Áp dụng cho LifeMate
+
+Phần lớn bài học khớp với kế hoạch hiện tại; điểm mới là rà mô hình mới, tách WER theo giọng và thử speculative decoding.
+
+| Bài học | Việc của đội | Ai |
+| --- | --- | --- |
+| Nhất và nhì RoadBuddy cách nhau 0,008; bằng điểm thì xét thời gian | Mỗi thay đổi đều chấm lại đủ 300 mẫu val và ghi vào `analysis/runs.csv`; chỉ tăng tốc sau khi đã chốt chất lượng (quy tắc 7, mục 7) | C |
+| Đội dẫn vòng loại AeroEyes thua ngoài thực địa vì nhận nhầm | Với LifeMate, một lệnh ghi thừa hay sai làm lệch state hash và mẫu đó mất trọn điểm; private test có app mới, nên chọn thay đổi theo điểm phần unseen của val chứ không theo điểm public | B, C |
+| Mô hình 3B/7B fine-tune ngang 70B ở phân loại ý định và trích xuất thông tin | Giữ Qwen3-4B, LoRA trên dữ liệu chưng cất: LLM lớn sinh hội thoại cho app giả, kiểm tự động bằng `env.validate` và chạy thử trên zaic\_tools, người xem ngẫu nhiên vài chục mẫu trước khi train | B |
+| Chọn đúng ngữ cảnh thay vì nhồi nhiều | Chỉ đưa schema tool của app đã cài, nén mô tả; phần chung cố định ở đầu prompt để trúng prefix cache | B |
+| Luôn có lớp luật hot-fix và bước kiểm tra | Đã có `env.validate` trước khi gọi (14.1) và luật chặn (14.2); thêm luật khi phân tích lỗi thấy một kiểu sai lặp lại | B |
+| Zalo nhấn mạnh nhận được giọng vùng miền | Tách WER theo giọng thật và giọng tổng hợp, theo vùng miền nếu dữ liệu có nhãn; sinh audio bằng TTS thì dùng giọng cả 3 miền | A |
+| Các đội top dùng ngay mô hình mới ra | Rà các mô hình ASR và LLM dưới 5B, giấy phép OSI, công bố trước 26/10/2026, xem có bản nào tốt hơn PhoWhisper-medium và Qwen3-4B-Instruct-2507 không | A, B |
+| Speculative decoding giảm 1,5–2,5 lần độ trễ | Thử speculative decoding kiểu n-gram của vLLM (không cần thêm mô hình), chỉ giữ khi điểm val không đổi và nhanh hơn trên T4 | C |
+| Đội RoadBuddy dùng thêm bộ biển báo các năm trước | Luật năm nay cho dùng dữ liệu công khai: xem các bộ tool-calling ở mục 11 (ToolACE, APIGen-MT) để trộn vào dữ liệu SFT | B |
+
+Nguồn: [video Zalo AI Summit 2025 – Việt Nam trong kỷ nguyên AI hóa](https://www.youtube.com/watch?v=eiTLvqpStv4) (kênh Tinh tế) · [VietNamNet 22/12/2025: CtelAI của CMC Telecom vô địch RoadBuddy](https://vietnamnet.vn/zalo-ai-challenge-2025-ky-su-tre-cmc-telecom-gianh-quan-quan-roadbuddy-2474907.html)
