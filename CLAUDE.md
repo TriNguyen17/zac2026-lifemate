@@ -15,7 +15,7 @@ Nếu một yêu cầu có thể vi phạm điều nào dưới đây, dừng l�
 11. Không gán cứng tên split hay đường dẫn: BTC gắn thư mục private test vào `/data`, lấy kết quả ở `result/submission.jsonl`. Tự nhận split từ `*_tools_catalog.json`; `ToolEnv` cần `<root>/<split>/<split>_environment/<id>/state.json`.
 
 ## Tài liệu đội
-- `docs/` chứa bản sao kế hoạch của đội (`Ho-so-chien-luoc.md`: luật, phân công, timeline, checklist), giải thích đề (`LifeMate-de-hieu.md`) và hướng dẫn nộp code (`HUONG_DAN_NOP_CODE.md`). Đọc khi cần bối cảnh; không sửa trực tiếp, tài liệu gốc do Trí cập nhật rồi push lại.
+- `docs/` chứa bản sao kế hoạch của đội (`Ho-so-chien-luoc.md`: luật, phân công, timeline, checklist), giải thích đề (`LifeMate-de-hieu.md`), hướng dẫn nộp code (`HUONG_DAN_NOP_CODE.md`) và các thay đổi mới nhất cho Huy và Phong (`CAP_NHAT.md`, mục mới ở trên cùng: đọc file này trước tiên). Đọc khi cần bối cảnh; không sửa trực tiếp, tài liệu gốc do Trí cập nhật rồi push lại.
 - Trí cập nhật `docs/` trên `main` mỗi khi kế hoạch thay đổi. **Luôn đọc bản mới nhất trên GitHub**, kể cả khi đang ở nhánh khác: chạy `git fetch -q origin` rồi đọc bằng `git show origin/main:docs/<tên file>` (chỉ đọc, không đổi nhánh hay file đang sửa). Làm việc này ở đầu mỗi phiên và trước khi làm một bước mới; nếu thấy luật, phân công hay mốc thời gian đổi so với lần trước thì báo người dùng.
 
 ## Môi trường

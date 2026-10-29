@@ -4,6 +4,7 @@
     uv run python scripts/kaggle_t4.py --split train --ids analysis/splits/val_ids.txt      # đo trên 300 mẫu val
     uv run python scripts/kaggle_t4.py --split public_test --fetch                          # chỉ tải lại kết quả lần chạy trước
     uv run python scripts/kaggle_t4.py --split train --smoke-only --slug lifemate-t4-vllm   # chỉ đo vLLM + ASR (bộ nhớ, tốc độ)
+    uv run python scripts/kaggle_t4.py --split train --ids analysis/splits/val_ids.txt --env LIFEMATE_ASR_BATCH=4   # thêm biến môi trường
 
 Cách làm: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel Kaggle private, chạy trên
 GPU T4 với Kaggle Dataset private của đội. Trên Kaggle, script cài đúng thư viện nhóm infer theo uv.lock (giống Docker),
@@ -37,6 +38,7 @@ MODELS = {"vinai/PhoWhisper-medium": ["*.json", "*.txt", "pytorch_model.bin"],
 # Một GPU như máy chấm; Python 3.11 như Docker; cache nằm ngoài /kaggle/working để không lẫn vào output
 ENV = dict(os.environ, PYTHONIOENCODING="utf-8", HF_HOME="/tmp/hf", UV_PYTHON="3.11", UV_PYTHON_DOWNLOADS="automatic", UV_CACHE_DIR="/tmp/uv-cache",
            CUDA_VISIBLE_DEVICES="0", PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+ENV.update(CFG["env"])  # --env, vd. LIFEMATE_ASR_BATCH=4
 OFFLINE = dict(ENV, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
 info = dict(CFG)
 
@@ -179,7 +181,8 @@ def build(args, user: str, kernel_dir: Path) -> str:
         raise SystemExit(f"Không thấy {args.ids} trong repo")
     tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
     cfg = {"commit": commit, "split": args.split, "ids": args.ids, "predict_args": args.predict_args.split(),
-           "smoke": not args.no_smoke, "smoke_only": args.smoke_only, "gmu": args.gmu}
+           "smoke": not args.no_smoke, "smoke_only": args.smoke_only, "gmu": args.gmu,
+           "env": dict(kv.split("=", 1) for kv in args.env)}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
@@ -199,6 +202,8 @@ def main():
     ap.add_argument("--slug", help="tên kernel trên Kaggle; mặc định lifemate-t4-<split>")
     ap.add_argument("--dataset", default="mattmoon31/zac2026-lifemate-data")
     ap.add_argument("--predict-args", default="", help="tham số thêm cho predict.py, vd. \"--time-limit 20\"")
+    ap.add_argument("--env", action="append", default=[], metavar="TÊN=GIÁ_TRỊ",
+                    help="biến môi trường cho predict.py trên Kaggle, lặp lại được, vd. --env LIFEMATE_ASR_BATCH=4")
     ap.add_argument("--gmu", type=float, default=0.8, help="gpu_memory_utilization khi nạp thử vLLM")
     ap.add_argument("--no-smoke", action="store_true", help="bỏ bước nạp thử vLLM + ASR")
     ap.add_argument("--smoke-only", action="store_true", help="chỉ nạp thử vLLM + ASR, không chạy predict.py")
