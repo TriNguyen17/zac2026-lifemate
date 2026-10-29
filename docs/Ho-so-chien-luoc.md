@@ -423,9 +423,9 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [x] Bộ chấm local: chạy lại call gold để lấy hash gold, tính state match + F1 đúng công thức (C) — xong 26/10: analysis/scorer.py, chấm đáp án train ra 100, file không gọi tool ra 7,18
 - [x] Tách tập validation \~300 mẫu, trong đó giữ riêng vài app không dùng khi train (C) — xong 26/10: 300 mẫu = 181 seen + 119 unseen (4 app giữ riêng: medication, library, bike\_rental, home\_security); train còn 1.245 mẫu
 - [ ] ASR zero-shot trên toàn bộ audio train và public test, lưu cache, đo WER/CER (A)
-- [ ] Agent zero-shot với LLM \~4B trên transcript gold, ghi điểm local đầu tiên (B)
+- [x] Agent zero-shot với LLM \~4B trên transcript gold, ghi điểm local đầu tiên (B) — xong 29/10 ở PR #3: 23,57 trên Kaggle T4 (300 mẫu val)
 - [x] Script chạy bọc từng mẫu bằng `try/except` và giới hạn thời gian, luôn ghi đủ một dòng cho mỗi mẫu; kiểm tra bằng `python -m zaic_tools --validate` trước khi nộp (C)
-- [ ] Nối ASR + agent, chạy toàn bộ public test, `--validate`, **nộp lần đầu** (C) — mốc G1, 30/10. Ngày 28/10 đã chạy thử trọn pipeline trên Kaggle T4 bằng `scripts/kaggle_t4.py` với agent khung: 634 mẫu, 0 lỗi, `--validate` sạch; file giống hệt bài 5,99 nên không nộp lại
+- [x] Nối ASR + agent, chạy toàn bộ public test, `--validate`, **nộp lần đầu** (C) — mốc G1, 30/10. Ngày 28/10 đã chạy thử trọn pipeline trên Kaggle T4 bằng `scripts/kaggle_t4.py` với agent khung: 634 mẫu, 0 lỗi, `--validate` sạch; file giống hệt bài 5,99 nên không nộp lại. Đã nộp G1 lúc 2:17 ngày 30/10 (ASR PhoWhisper-medium + LoRA, agent PR #3): 23,67 điểm public, val local 16,84
 
 ### Giai đoạn 2 — Cải thiện (31/10–6/11)
 
@@ -437,7 +437,7 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [ ] Sinh dữ liệu tổng hợp cho app chưa thấy bằng LLM lớn (chỉ dùng lúc phát triển) (B, A hỗ trợ)
 - [ ] Phân tích lỗi mỗi tối, cập nhật bảng điểm (cả đội)
 - [ ] Đo thời gian/mẫu trên Kaggle T4 (chậm hơn máy chấm A30 khoảng 2–3 lần, nên đạt trên T4 là an toàn; riêng prefill prompt dài trên T4 chậm hơn nhiều hơn thế vì không có FlashAttention); mẫu chậm nhất phải dưới 20 giây (C) — 28/10: đã đo bằng `scripts/kaggle_t4.py`, số đo ở mục 7
-- [ ] Thêm bước `env.validate` trước mỗi lời gọi, sửa một lần rồi bỏ nếu vẫn lỗi — mục 14.1 (B)
+- [x] Thêm bước `env.validate` trước mỗi lời gọi, sửa một lần rồi bỏ nếu vẫn lỗi — mục 14.1 (B) — xong 29/10 ở PR #3
 - [ ] Thử từng luật chặn lời gọi trước khi gửi vào ToolEnv (dừng ngay sau ask\_missing\_info, không đọc lại điều lịch sử đã có, bỏ lệnh đọc trùng) trên validation — mục 14.2 (B viết, C đo)
 - [x] Sắp xếp mẫu sai theo số điểm bị mất, ưu tiên lỗi lệnh ghi — mục 14.3 (C)
 - [ ] Thử `hotwords` / `initial_prompt` cho ASR, chỉ giữ nếu WER giảm — mục 14.4 (A)
@@ -557,7 +557,7 @@ Năm mục đáng thêm nhất, kèm một cái nên tránh. Giấy phép đã t
 
 | Người | Repo / tính năng | Vì sao đáng thử | Lưu ý |
 | --- | --- | --- | --- |
-| Huy (A) | `QwenLM/Qwen3-ASR` (bản 0.6B và 1.7B) | Mô hình ASR mới ra đầu 2026, hỗ trợ tiếng Việt, Apache-2.0. Nên đưa vào vòng so WER cùng PhoWhisper và whisper-large-v3-turbo | Tổng tham số phải dưới 6B: Qwen3-4B + ASR 1.7B ≈ 5,7B là sát giới hạn, bản 0.6B an toàn hơn |
+| Huy (A) | `QwenLM/Qwen3-ASR` (bản 0.6B và 1.7B) | Mô hình ASR mới ra đầu 2026, hỗ trợ tiếng Việt, Apache-2.0. Nên đưa vào vòng so WER cùng PhoWhisper và whisper-large-v3-turbo | Tổng tham số phải dưới 6B: bản 1.7B thực tế có 2,04B tham số (Huy đếm; HF ghi 2,35B), cộng Qwen3-4B (4,02B) là trên 6B nên không dùng được; bản 0.6B hợp lệ. Huy đo 29/10: Qwen3-ASR-0.6B gốc WER 34,5%, kém PhoWhisper-medium gốc (28,7%) và medium + LoRA (13,3%) |
 | Phong (B) | Dataset `Team-ACE/ToolACE` | Dữ liệu gọi tool nhiều lượt, hơn 26.000 API khác nhau, Apache-2.0. Giúp mô hình quen đọc schema lạ | Tiếng Anh; trộn tỉ lệ nhỏ với dữ liệu train tiếng Việt |
 | Phong (B) | Kỹ thuật “function masking” của Hammer (bài arXiv 2410.04587) | Khi train, đổi tên tool và tham số thành tên ngẫu nhiên để mô hình phải đọc mô tả thay vì nhớ tên. Hợp với 11 app mới ở public test | Chỉ lấy ý tưởng, tự cài vào bước tạo dữ liệu; không cần dùng model Hammer |
 | Trí (C) | vLLM batch invariance (`VLLM_BATCH_INVARIANT=1`) | Kết quả không phụ thuộc cách gom batch, nên hai lần chạy ra cùng hash | Tài liệu các bản vLLM ghi yêu cầu GPU khác nhau (compute capability 8.0 hoặc 9.0); A30 là 8.0, T4 không hỗ trợ. Phải thử trên GPU thuê ở giai đoạn 3 |

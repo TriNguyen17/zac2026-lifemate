@@ -2,6 +2,52 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 30/10/2026 (rạng sáng) — phân tích lỗi agent, bảng xếp hạng public, ưu tiên giai đoạn 2
+
+### Số đo trên Kaggle T4 (300 mẫu val)
+
+| Cấu hình | Điểm (seen / unseen) | Giây/mẫu TB / chậm nhất | Vượt 30 giây |
+|---|---|---|---|
+| Agent `1ed316a`, transcript đúng | 23,57 (21,42 / 26,85) | 14,3 / 33,5 | 3 |
+| Nhánh `phong/prefill-budget` (`59dc8c7`), transcript đúng | 23,58 (20,48 / 28,31) | 13,9 / 23,3 | 0 |
+| **G1:** ASR medium + LoRA (lô 4) + agent `1ed316a` | 16,84 (14,77 / 20,00) | 15,0 / 35,2 | 3 |
+| ASR zero-shot + agent `1ed316a` | 11,42 (10,44 / 12,91) | 15,2 / 37,8 | 7 |
+
+**Đã nộp G1 lúc 2:17 ngày 30/10: 23,67 điểm public** (lần nộp thử không gọi tool: 5,99). Điểm public cao hơn val local (16,84) với cùng cấu hình, trong khi lần nộp thử thì khớp (val 6,00, public 5,99): nhiều khả năng public test dễ hơn tập val tách từ train. Đội theo dõi qua các lần nộp sau; không phân tích nội dung public test để chỉnh tập val (luật 4).
+
+G1 nộp đúng dòng in đậm. Public test đã chạy xong (634 dòng, 0 lỗi, `--validate` sạch) và PR #3 đã merge vào `main` lúc 2:15 sáng 30/10 (commit `e1699b9`), code suy luận giống hệt bản tạo file nộp. Phong: merge `main` mới vào các nhánh đang làm (`phong/prefill-budget`, `phong/sft-v0`) trước khi mở PR, để PR chỉ còn phần thay đổi mới.
+
+### Bảng xếp hạng public: không dùng làm chuẩn
+
+Các đội đầu bảng đạt 95–98 điểm, và ngay ngày đầu mở đề (26/10) đã có 96,39. Bảng public chỉ chấm file mỗi đội tự nộp; các luật bắt buộc (offline, LLM dưới 5B, 30 giây/mẫu trên A30, không gán nhãn tay cho test) chỉ được kiểm khi BTC chạy lại Docker trên private test. Đội không làm bất cứ cách nào trái luật 4 và 5 để đuổi theo số public; mục tiêu là điểm val thật, đo đúng luật.
+
+### Agent đang mất điểm ở đâu (transcript đúng, 247/300 mẫu sai)
+
+| Nguyên nhân | Số mẫu | Cách lấy lại |
+|---|---|---|
+| Nộp thiếu lệnh ghi vì bị cắt khi hết giờ trên T4 (agent còn định gọi tiếp) | 72 | Máy chấm A30 nhanh hơn nhiều; nhánh prefill; nén schema |
+| Nộp thiếu lệnh ghi vì agent tự dừng | 52 | LoRA SFT |
+| Sai tham số lệnh ghi / lệnh đọc (nhãn của `analysis/error_report.py`) | 81 / 78 | LoRA SFT, `env.validate` trước khi gọi |
+| ASR (từ 23,57 xuống 16,84) | khoảng 6,7 điểm | Epoch 2, ưu tiên tên riêng và số |
+
+Tự xuất báo cáo lỗi trên máy mình (file chứa dữ liệu train, không gửi qua Zalo hay git): `uv run python analysis/error_report.py --root ../data/lifemate/train+public_test --submission <file nộp trên val> --ids analysis/splits/val_ids.txt --out outputs/errors.md`.
+
+Đã đo: cấu hình G1 với `--time-limit 75` được **19,10** (seen 17,52 / unseen 21,50), không mẫu nào chạm 75 giây, so với 16,84 khi giới hạn 25 giây. Vậy T4 chậm chỉ làm mất khoảng 2,3 điểm; phần lớn điểm còn thiếu là do chất lượng agent và ASR. Cách đo từ nay: đo **chất lượng** trên T4 bằng `--predict-args "--time-limit 75"` (gần với máy chấm A30 nhanh hơn), còn **tốc độ** đo riêng bằng giới hạn mặc định 25 giây (đếm số mẫu vượt 30 giây). Ghi cả hai vào `analysis/runs.csv`.
+
+### Ưu tiên giai đoạn 2 (31/10 → 6/11)
+
+- **Phong:** (1) sau khi nộp G1, push `phong/prefill-budget` và mở PR; (2) bắt đầu ngay LoRA SFT cho Qwen3-4B trên quỹ đạo của `train_ids` (không dùng mẫu val hay test để train), đây là đòn bẩy lớn nhất; (3) nén schema, PR riêng; (4) hệ số an toàn 1,15 → 1,05 chỉ giữ khi đo trên val có lợi.
+- **Huy:** (1) epoch 2 cho medium + LoRA; (2) giảm lỗi tên riêng và số (vd. sinh thêm audio TTS có tên người, số tiền, giờ); (3) merge PR #2 khi Huy rảnh.
+- **Trí:** rà và merge PR, đo mọi thay đổi trên T4, ghi `analysis/runs.csv`.
+
+## 29/10/2026 (tối) — đính chính cách đặt bộ nhớ cho vLLM
+
+Mục bên dưới từng ghi "thay `gpu_memory_utilization` bằng `kv_cache_memory_bytes`". Như vậy là thiếu, Phong phát hiện khi chạy thử. Lúc khởi động, vLLM 0.32 luôn kiểm tra bộ nhớ GPU còn trống có ít nhất `gpu_memory_utilization` × tổng bộ nhớ (mặc định 0.9), kể cả khi đã đặt `kv_cache_memory_bytes`. ASR nạp trước chiếm khoảng 1,9 GB, nên để mặc định 0.9 thì vLLM không khởi động được.
+
+Cách đặt đúng: giữ `gpu_memory_utilization` (vd. 0.8, đủ thấp để qua bước kiểm tra khi ASR đã nạp) và đặt thêm `kv_cache_memory_bytes` khoảng 2,5 GiB nếu muốn KV cache cùng cỡ trên T4 và A30. Khi có `kv_cache_memory_bytes`, cỡ KV cache lấy theo giá trị này; `gpu_memory_utilization` chỉ còn dùng cho bước kiểm tra lúc khởi động.
+
+Thêm một đính chính (Huy phát hiện): Qwen3-ASR-1.7B thực tế có 2,04B tham số (HF ghi 2,35B), cộng Qwen3-4B (4,02B) là trên 6B nên vi phạm luật 6. Bản 0.6B hợp lệ nhưng WER gốc 34,5%, kém PhoWhisper-medium. Hồ sơ mục 11 đã sửa. Đội chốt ASR là PhoWhisper-medium + LoRA của Huy (WER val 13,2–13,3%).
+
 ## 29/10/2026 — môi trường CUDA 12.9, đo trên Kaggle T4, bài học từ Zalo AI Summit 2025
 
 ### Việc làm ngay (cả hai)
@@ -62,7 +108,7 @@ Prefill chậm vì T4 không có FlashAttention; A30 có nên sẽ nhanh hơn nh
 ### Việc của Phong (B)
 
 - Sáng 29/10: push `phong/agent-zeroshot`, mở Pull Request theo mẫu, nhắn Trí. Chỉ sửa `lifemate/agent.py` và file trong `analysis/`.
-- LLM dùng `dtype="float16"`. Nên thay `gpu_memory_utilization` bằng `kv_cache_memory_bytes` khoảng 2,5 GiB (đủ 16.384 token) để vLLM chiếm cùng một lượng bộ nhớ trên T4 và A30.
+- LLM dùng `dtype="float16"`. Đặt thêm `kv_cache_memory_bytes` khoảng 2,5 GiB (đủ 16.384 token) để KV cache có cùng cỡ trên T4 và A30, nhưng vẫn phải giữ `gpu_memory_utilization` (vd. 0.8): xem đính chính 29/10 ở đầu file.
 - `warmup()` chạy thử một prompt dài và một lượt sinh, để Triton biên dịch kernel trước khi tính giờ từng mẫu.
 - Prompt: chỉ đưa tool của app đã cài, nén schema, phần chung cố định ở đầu để trúng prefix cache, giới hạn số token sinh mỗi bước.
 - Chạy val trên Kaggle thêm `--env LIFEMATE_ASR_BATCH=4`.
