@@ -1,2 +1,4 @@
 thời điểm,commit,mô tả,val,seen,unseen,public,giây/mẫu TB,giây/mẫu max,ghi chú
 2026-10-27 01:25,81c5d7d,Nộp thử: không gọi tool (khung predict.py),6.00,9.94,0.00,5.99,0.0,0.0,nộp 26/10 22:03; kiểm định dạng
+2026-10-29 22:57,1ed316a,"Agent PR #3 (1ed316a) trên transcript gold, Kaggle T4 fp16",23.57,21.42,26.85,,14.3,33.5,3/300 mẫu vượt 30s (chưa tính prefill vào giới hạn giờ)
+2026-10-29 23:07,1ed316a,"Cấu hình G1: ASR medium + LoRA (Huy, lô 4) + agent PR #3, Kaggle T4",16.84,14.77,20.00,,15.0,35.2,"0 lỗi, không hết bộ nhớ; 3/300 vượt 30s, 14 vượt 25s; ASR zero-shot cùng agent: 11,42 (kernel của Phong)"
