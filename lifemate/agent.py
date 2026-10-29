@@ -29,6 +29,7 @@ MAX_NEW_TOKENS = 384            # một lượt sinh: vài <tool_call> hoặc ch
 MIN_NEW_TOKENS = 48             # còn ít giờ hơn mức đủ sinh một <tool_call> thì dừng
 DECODE_TPS = 12.0               # token/giây khi sinh trên T4 ở ngữ cảnh 10K (mục 7 Hồ sơ); máy chấm A30 nhanh hơn
 KV_SPARE_TOKENS = 1024          # KV cache = MAX_MODEL_LEN + phần dư, không chiếm theo % GPU để chừa chỗ cho ASR
+GMU_MARGIN_BYTES = 1 << 30      # chừa cho CUDA context của tiến trình vLLM khi tính gpu_memory_utilization
 STEP_RESERVE = 3072             # token chừa cho các bước trong mẫu (lời gọi + kết quả tool)
 MAX_STEPS = 8                   # số lượt sinh tối đa mỗi mẫu (mục 5, quyết định 3)
 RESULT_CHARS = 4000             # cắt kết quả tool trong mẫu trước khi đưa lại cho LLM
@@ -123,6 +124,7 @@ def tools_for(context: dict, catalog: dict) -> list[dict]:
 # ---------- LLM: nạp một lần, greedy ----------
 
 _LLM = None
+_LLM_ERROR = None
 
 
 def _set_seed(seed: int) -> None:
@@ -157,13 +159,19 @@ class _LLMBackend:
                 # ASR nạp trước và dùng chung GPU: gpu_memory_utilization=0.8 làm Whisper hết bộ nhớ trên T4 (70/300
                 # mẫu, 28/10). Đặt KV cache đúng cỡ cần cho một chuỗi 16K, chạy một chuỗi mỗi lần, prefill theo khúc
                 # 4096 token để giảm bộ nhớ activation; phần còn lại của GPU để cho ASR.
+                # vLLM 0.32 vẫn đòi bộ nhớ trống lúc khởi động >= gpu_memory_utilization × tổng (mặc định 0,92) dù đã
+                # đặt kv_cache_memory_bytes (gmu khi đó không quyết định cỡ KV cache); ASR nạp trước nên T4 chỉ còn
+                # 12,7/14,6 GiB trống và vLLM không khởi động được (Kaggle 28/10, cả 300 mẫu). Lấy gmu theo bộ nhớ trống.
+                import torch
                 from transformers import AutoConfig
                 cfg = AutoConfig.from_pretrained(model)
                 head_dim = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
                 kv_bytes = 2 * cfg.num_hidden_layers * cfg.num_key_value_heads * head_dim * 2  # K và V, fp16
+                free, total = torch.cuda.mem_get_info()
                 self.llm = LLM(model=model, dtype="half", max_model_len=MAX_MODEL_LEN, seed=SEED,
                                enable_prefix_caching=True, max_num_seqs=1, max_num_batched_tokens=4096,
-                               kv_cache_memory_bytes=kv_bytes * (MAX_MODEL_LEN + KV_SPARE_TOKENS))
+                               kv_cache_memory_bytes=kv_bytes * (MAX_MODEL_LEN + KV_SPARE_TOKENS),
+                               gpu_memory_utilization=min(0.9, (free - GMU_MARGIN_BYTES) / total))
                 self.sampling = lambda n: SamplingParams(temperature=0, max_tokens=n, seed=SEED)
                 return
         import torch
@@ -194,9 +202,17 @@ class _LLMBackend:
 
 
 def get_llm() -> _LLMBackend:
-    global _LLM
+    """Nạp LLM một lần. Nạp hỏng thì các mẫu sau báo lỗi ngay thay vì nạp lại: vLLM nạp mất 70–165 giây, không kịp
+    trong giờ của một mẫu, và mỗi lần nạp hỏng còn giữ lại bộ nhớ GPU (Kaggle 28/10: 75 mẫu quá 30 giây vì nạp lại)."""
+    global _LLM, _LLM_ERROR
+    if _LLM_ERROR is not None:
+        raise RuntimeError(f"LLM đã nạp hỏng ở lần đầu, không nạp lại: {_LLM_ERROR!r}") from None
     if _LLM is None:
-        _LLM = _LLMBackend(MODEL)
+        try:
+            _LLM = _LLMBackend(MODEL)
+        except Exception as e:
+            _LLM_ERROR = e
+            raise
     return _LLM
 
 
