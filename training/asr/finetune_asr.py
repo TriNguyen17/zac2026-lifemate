@@ -231,6 +231,7 @@ def main():
     merged.config.use_cache = True
     merged.to(torch.float16).save_pretrained(out / "merged")
     processor.save_pretrained(out / "merged")
+    processor.feature_extractor.save_pretrained(out / "merged")  # preprocessor_config.json cho faster-whisper
     info.update({"train_s": round(train_s), "best_dev_loss": round(best, 4),
                  "params_after_merge": sum(p.numel() for p in merged.parameters()),
                  "peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2) if dev == "cuda" else None})

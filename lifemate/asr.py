@@ -5,7 +5,10 @@ Hợp đồng giao cho người khác (mục 6 của Hồ sơ chiến lược): 
   trường LIFEMATE_ASR_MODEL: tên trên Hugging Face (đã có trong cache) hoặc thư mục cục bộ (vd. thư mục mô hình trong Docker).
   LIFEMATE_ASR_DTYPE=float32 cho GPU không có tensor core (GTX 16xx); LIFEMATE_ASR_BATCH đặt số file mỗi lô;
   LIFEMATE_ASR_NORMALIZE=1 đổi số đọc bằng chữ sang chữ số (normalize_numbers).
+  Thư mục CTranslate2 (có model.bin, chuyển bằng ct2-transformers-converter) chạy qua faster-whisper; kiểu số đặt bằng
+  LIFEMATE_ASR_CT2_COMPUTE (mặc định int8_float16).
 - Luật 10: greedy (num_beams=1, do_sample=False) với một giá trị temperature=0.0, không dùng dãy fallback; cố định seed.
+  faster-whisper mặc định beam 5 kèm dãy temperature dự phòng nên phải truyền beam_size=1, temperature=0.0 và tắt các ngưỡng.
 - Luật 5: chỉ đọc mô hình từ cache/thư mục cục bộ (local_files_only), không gọi Internet.
 - Chỉ nhận đường dẫn audio; không đọc audio_text, label hay bất kỳ file nào trong <split>_environment/ (luật 1, 4).
 """
@@ -25,6 +28,8 @@ SAMPLING_RATE = 16_000
 MAX_SHORTFORM = 30 * SAMPLING_RATE  # Whisper nghe một lần tối đa 30 giây; dài hơn thì chạy long-form
 # Đổi số đọc bằng chữ sang chữ số theo kiểu câu gốc của train ("500 nghìn", "8 giờ kém 15", "26 độ"); xem normalize_numbers
 NORMALIZE = os.environ.get("LIFEMATE_ASR_NORMALIZE", "0") == "1"
+CT2 = os.path.isfile(os.path.join(MODEL, "model.bin"))  # thư mục CTranslate2; mô hình Transformers dùng *.safetensors / pytorch_model.bin
+CT2_COMPUTE = os.environ.get("LIFEMATE_ASR_CT2_COMPUTE", "int8_float16")
 
 _DIGIT = {"không": 0, "một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "lăm": 5,
           "sáu": 6, "bảy": 7, "tám": 8, "chín": 9}
@@ -44,6 +49,12 @@ def _load():
     if _model is None:
         set_seed(SEED)
         device = "cuda" if torch.cuda.is_available() else "cpu"
+        if CT2:
+            from faster_whisper import WhisperModel
+
+            _model = WhisperModel(MODEL, device=device, compute_type=CT2_COMPUTE if device == "cuda" else "int8",
+                                  local_files_only=True)
+            return _model, None
         dtype = getattr(torch, DTYPE) if device == "cuda" else torch.float32
         _processor = WhisperProcessor.from_pretrained(MODEL, local_files_only=True)
         _model = WhisperForConditionalGeneration.from_pretrained(MODEL, dtype=dtype, local_files_only=True)
@@ -81,6 +92,26 @@ def _generate(model, processor, audios: list[np.ndarray], long_form: bool) -> li
             return_timestamps=long_form,
         )
     return [text.strip() for text in processor.batch_decode(ids, skip_special_tokens=True)]
+
+
+def _generate_ct2(model, audio: np.ndarray) -> str:
+    # Greedy một lượt: beam 1, một giá trị temperature, tắt các ngưỡng kích hoạt dãy dự phòng (luật 10);
+    # không VAD, không nối ngữ cảnh đoạn trước; audio dài hơn 30 giây faster-whisper tự chia đoạn
+    segments, _ = model.transcribe(
+        audio,
+        language="vi",
+        task="transcribe",
+        beam_size=1,
+        best_of=1,
+        temperature=0.0,
+        compression_ratio_threshold=None,
+        log_prob_threshold=None,
+        no_speech_threshold=None,
+        condition_on_previous_text=False,
+        without_timestamps=True,
+        vad_filter=False,
+    )
+    return "".join(s.text for s in segments).strip()
 
 
 def _under_1000(ws: list[str]) -> int | None:
@@ -179,6 +210,9 @@ def transcribe(paths: list[str]) -> list[str]:
         return []
     model, processor = _load()
     audios = [_read(p) for p in paths]
+    if CT2:
+        texts = [_generate_ct2(model, a) for a in audios]
+        return [normalize_numbers(t) for t in texts] if NORMALIZE else texts
     texts = [""] * len(paths)
     for long_form in (False, True):
         group = [i for i, a in enumerate(audios) if (len(a) > MAX_SHORTFORM) == long_form]

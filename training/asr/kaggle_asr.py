@@ -2,6 +2,7 @@
 
     uv run python training/asr/kaggle_asr.py --train-args "--max-steps 30 --eval-every 15" --eval-limit 60 --eval-base  # chạy thử
     uv run python training/asr/kaggle_asr.py --train-args "--epochs 3"                                                 # chạy đủ
+    uv run python training/asr/kaggle_asr.py --adapter-from lifemate-asr-ft-large --ct2 int8_float16 --probe       # gộp + CTranslate2
     uv run python training/asr/kaggle_asr.py --fetch                                                                   # chỉ tải lại kết quả
 
 Cùng cách làm với scripts/kaggle_t4.py: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel
@@ -48,18 +49,46 @@ for line in open(f"{data}/train/train.jsonl", encoding="utf-8"):
     paths = [t["audio"] for t in it.get("history", []) if t.get("role") == "user" and t.get("audio")] + [it["audio"]]
     if best is None or len(paths) > len(best[1]):
         best = (it["id"], paths)
+import threading
 from lifemate import asr
 paths = [f"{data}/train/{p}" for p in best[1]]
 free0, total = torch.cuda.mem_get_info()
+peak, stop = [total - free0], threading.Event()
+
+
+def poll():  # mức dùng của cả GPU: thấy được cả bộ nhớ của CTranslate2, không chỉ của torch
+    while not stop.is_set():
+        peak[0] = max(peak[0], total - torch.cuda.mem_get_info()[0])
+        time.sleep(0.005)
+
+
+th = threading.Thread(target=poll, daemon=True)
+th.start()
 asr.transcribe(paths[:1])
 torch.cuda.reset_peak_memory_stats()
 t = time.monotonic()
 asr.transcribe(paths)
 dt = time.monotonic() - t
+stop.set()
+th.join()
 gb = lambda b: round(b / 1e9, 2)
-print(json.dumps({"model": asr.MODEL, "batch": asr.BATCH_SIZE, "id": best[0], "files": len(paths), "s": round(dt, 2),
-                  "alloc_peak_gb": gb(torch.cuda.max_memory_allocated()), "reserved_peak_gb": gb(torch.cuda.max_memory_reserved()),
-                  "cuda_context_gb": gb(total - free0)}))
+print(json.dumps({"model": asr.MODEL, "ct2": asr.CT2, "batch": asr.BATCH_SIZE, "id": best[0], "files": len(paths), "s": round(dt, 2),
+                  "gpu_used_by_asr_gb": gb(peak[0] - (total - free0)), "alloc_peak_gb": gb(torch.cuda.max_memory_allocated()),
+                  "reserved_peak_gb": gb(torch.cuda.max_memory_reserved()), "cuda_context_gb": gb(total - free0)}))
+"""
+
+# Gộp adapter LoRA có sẵn (output của một lần fine-tune trước) vào mô hình gốc
+MERGE = r"""
+import sys
+import torch
+from peft import PeftModel
+from transformers import WhisperForConditionalGeneration, WhisperProcessor
+base, adapter, out = sys.argv[1:4]
+model = WhisperForConditionalGeneration.from_pretrained(base, dtype=torch.float16)
+PeftModel.from_pretrained(model, adapter).merge_and_unload().save_pretrained(out)
+processor = WhisperProcessor.from_pretrained(base)
+processor.save_pretrained(out)
+processor.feature_extractor.save_pretrained(out)  # preprocessor_config.json cho faster-whisper
 """
 
 
@@ -105,23 +134,37 @@ try:
         ids = "/tmp/val_subset.txt"
         open(ids, "w").writelines(open(f"{SRC}/analysis/splits/val_ids.txt").readlines()[: CFG["eval_limit"]])
 
-    info["train_s"] = run([PY, "training/asr/finetune_asr.py", "--root", data, "--out", FT, "--model", CFG["model"], *CFG["train_args"]],
-                          log=f"{OUT}/train.log", env=OFFLINE, cwd=SRC)
     os.makedirs(f"{OUT}/ft", exist_ok=True)
-    for name in ["summary.json", "train_log.jsonl"]:
-        shutil.copy(f"{FT}/{name}", f"{OUT}/ft/{name}")
-    shutil.copytree(f"{FT}/adapter", f"{OUT}/ft/adapter", dirs_exist_ok=True)
+    if CFG["adapter_from"]:  # không fine-tune lại: gộp adapter từ output của kernel trước (gắn qua kernel_sources)
+        adapter = os.path.dirname(glob.glob("/kaggle/input/**/ft/adapter/adapter_config.json", recursive=True)[0])
+        info["adapter"] = adapter
+        open("/tmp/merge.py", "w", encoding="utf-8").write(MERGE)
+        info["merge_s"] = run([PY, "/tmp/merge.py", CFG["model"], adapter, f"{FT}/merged"], env=OFFLINE, cwd=SRC)
+        shutil.copytree(adapter, f"{OUT}/ft/adapter", dirs_exist_ok=True)
+    else:
+        info["train_s"] = run([PY, "training/asr/finetune_asr.py", "--root", data, "--out", FT, "--model", CFG["model"], *CFG["train_args"]],
+                              log=f"{OUT}/train.log", env=OFFLINE, cwd=SRC)
+        for name in ["summary.json", "train_log.jsonl"]:
+            shutil.copy(f"{FT}/{name}", f"{OUT}/ft/{name}")
+        shutil.copytree(f"{FT}/adapter", f"{OUT}/ft/adapter", dirs_exist_ok=True)
     if CFG["save_merged"]:  # môi trường infer/Docker không có peft: cần bản đã gộp LoRA
         shutil.copytree(f"{FT}/merged", f"{OUT}/ft/merged", dirs_exist_ok=True)
+    model_dir = f"{FT}/merged"
+    if CFG["ct2"]:  # CTranslate2 phải chuyển từ bản đã gộp
+        info["ct2_s"] = run([f"{SRC}/.venv/bin/ct2-transformers-converter", "--model", f"{FT}/merged", "--output_dir", f"{FT}/ct2",
+                             "--quantization", CFG["ct2"], "--copy_files", "tokenizer.json", "preprocessor_config.json"], env=OFFLINE, cwd=SRC)
+        model_dir = f"{FT}/ct2"
+        if CFG["save_merged"]:
+            shutil.copytree(model_dir, f"{OUT}/ft/ct2", dirs_exist_ok=True)
     if CFG["eval_base"]:
         evaluate("base", CFG["model"], ids)
-    evaluate("ft", f"{FT}/merged", ids)
+    evaluate("ft", model_dir, ids)
     if CFG["probe"]:
         open("/tmp/probe.py", "w", encoding="utf-8").write(PROBE)
         run([PY, "-c", "from huggingface_hub import snapshot_download; snapshot_download('vinai/PhoWhisper-medium', "
              "allow_patterns=['*.json', '*.txt', 'pytorch_model.bin'])"])
         probes = []
-        for model in [f"{FT}/merged", "vinai/PhoWhisper-medium"]:
+        for model in [model_dir, "vinai/PhoWhisper-medium"]:
             for batch in ["4", "16"]:
                 env = dict(OFFLINE, LIFEMATE_ASR_MODEL=model, LIFEMATE_ASR_DTYPE="float16", LIFEMATE_ASR_BATCH=batch)
                 p = subprocess.run([PY, "/tmp/probe.py", data], capture_output=True, text=True, env=env, cwd=SRC)
@@ -153,14 +196,15 @@ def build(args, user: str, kernel_dir: Path) -> str:
     commit = sh("git", "rev-parse", "--short", "HEAD", cwd=REPO).strip()
     tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
     cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
-           "eval_base": args.eval_base, "probe": args.probe, "save_merged": args.save_merged}
+           "eval_base": args.eval_base, "probe": args.probe, "save_merged": args.save_merged,
+           "adapter_from": args.adapter_from, "ct2": args.ct2}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
     meta = {"id": f"{user}/{args.slug}", "title": args.slug, "code_file": "run.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_tpu": False, "enable_internet": True,
             "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset], "competition_sources": [],
-            "kernel_sources": [], "model_sources": []}
+            "kernel_sources": [f"{user}/{args.adapter_from}"] if args.adapter_from else [], "model_sources": []}
     assert meta["is_private"]  # luật 8
     (kernel_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     return commit
@@ -176,6 +220,8 @@ def main():
                     help="đo bộ nhớ GPU khi nhận dạng mẫu nhiều audio nhất (lô 4 và 16), mô hình đã fine-tune và PhoWhisper-medium")
     ap.add_argument("--save-merged", action="store_true",
                     help="giữ bản đã gộp LoRA (fp16, vài GB) trong output Kaggle; --fetch không tải về, tải riêng khi cần")
+    ap.add_argument("--adapter-from", help="không fine-tune: gộp adapter LoRA trong output của kernel này (vd. lifemate-asr-ft-large)")
+    ap.add_argument("--ct2", help="chuyển bản đã gộp sang CTranslate2 rồi đo qua faster-whisper, vd. int8_float16")
     ap.add_argument("--slug", default="lifemate-asr-ft")
     ap.add_argument("--dataset", default="mattmoon31/zac2026-lifemate-data")
     ap.add_argument("--allow-dirty", action="store_true")
