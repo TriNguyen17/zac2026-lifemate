@@ -1,8 +1,8 @@
-"""Fine-tune ASR trên Kaggle T4 (training/finetune_asr.py) rồi đo trên validation bằng analysis/eval_asr.py.
+"""Fine-tune ASR trên Kaggle T4 (training/asr/finetune_asr.py) rồi đo trên validation bằng analysis/eval_asr.py.
 
-    uv run python training/kaggle_asr.py --train-args "--max-steps 30 --eval-every 15" --eval-limit 60 --eval-base  # chạy thử
-    uv run python training/kaggle_asr.py --train-args "--epochs 3"                                                 # chạy đủ
-    uv run python training/kaggle_asr.py --fetch                                                                   # chỉ tải lại kết quả
+    uv run python training/asr/kaggle_asr.py --train-args "--max-steps 30 --eval-every 15" --eval-limit 60 --eval-base  # chạy thử
+    uv run python training/asr/kaggle_asr.py --train-args "--epochs 3"                                                 # chạy đủ
+    uv run python training/asr/kaggle_asr.py --fetch                                                                   # chỉ tải lại kết quả
 
 Cùng cách làm với scripts/kaggle_t4.py: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel
 Kaggle private, cài thư viện nhóm asr theo uv.lock, tải mô hình gốc, fine-tune, rồi đo bằng eval_asr.py với HF_HUB_OFFLINE=1.
@@ -21,10 +21,10 @@ import sys
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
-CODE_PATHS = ["pyproject.toml", "uv.lock", "lifemate", "training", "analysis/eval_asr.py", "analysis/splits"]
+REPO = Path(__file__).resolve().parents[2]
+CODE_PATHS = ["pyproject.toml", "uv.lock", "lifemate", "training/asr", "analysis/eval_asr.py", "analysis/splits"]
 
-REMOTE = r'''# Sinh tự động bởi training/kaggle_asr.py; sửa ở đó, không sửa ở đây.
+REMOTE = r'''# Sinh tự động bởi training/asr/kaggle_asr.py; sửa ở đó, không sửa ở đây.
 import base64, glob, io, json, os, shutil, subprocess, sys, tarfile, time
 
 CFG = __CFG__
@@ -105,12 +105,14 @@ try:
         ids = "/tmp/val_subset.txt"
         open(ids, "w").writelines(open(f"{SRC}/analysis/splits/val_ids.txt").readlines()[: CFG["eval_limit"]])
 
-    info["train_s"] = run([PY, "training/finetune_asr.py", "--root", data, "--out", FT, "--model", CFG["model"], *CFG["train_args"]],
+    info["train_s"] = run([PY, "training/asr/finetune_asr.py", "--root", data, "--out", FT, "--model", CFG["model"], *CFG["train_args"]],
                           log=f"{OUT}/train.log", env=OFFLINE, cwd=SRC)
     os.makedirs(f"{OUT}/ft", exist_ok=True)
     for name in ["summary.json", "train_log.jsonl"]:
         shutil.copy(f"{FT}/{name}", f"{OUT}/ft/{name}")
     shutil.copytree(f"{FT}/adapter", f"{OUT}/ft/adapter", dirs_exist_ok=True)
+    if CFG["save_merged"]:  # môi trường infer/Docker không có peft: cần bản đã gộp LoRA
+        shutil.copytree(f"{FT}/merged", f"{OUT}/ft/merged", dirs_exist_ok=True)
     if CFG["eval_base"]:
         evaluate("base", CFG["model"], ids)
     evaluate("ft", f"{FT}/merged", ids)
@@ -151,7 +153,7 @@ def build(args, user: str, kernel_dir: Path) -> str:
     commit = sh("git", "rev-parse", "--short", "HEAD", cwd=REPO).strip()
     tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
     cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
-           "eval_base": args.eval_base, "probe": args.probe}
+           "eval_base": args.eval_base, "probe": args.probe, "save_merged": args.save_merged}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
@@ -172,6 +174,8 @@ def main():
     ap.add_argument("--eval-base", action="store_true", help="đo thêm mô hình gốc trên cùng các mẫu để so")
     ap.add_argument("--probe", action="store_true",
                     help="đo bộ nhớ GPU khi nhận dạng mẫu nhiều audio nhất (lô 4 và 16), mô hình đã fine-tune và PhoWhisper-medium")
+    ap.add_argument("--save-merged", action="store_true",
+                    help="giữ bản đã gộp LoRA (fp16, vài GB) trong output Kaggle; --fetch không tải về, tải riêng khi cần")
     ap.add_argument("--slug", default="lifemate-asr-ft")
     ap.add_argument("--dataset", default="mattmoon31/zac2026-lifemate-data")
     ap.add_argument("--allow-dirty", action="store_true")
