@@ -36,6 +36,32 @@ ENV = dict(os.environ, PYTHONIOENCODING="utf-8", HF_HOME="/tmp/hf", UV_PYTHON="3
 OFFLINE = dict(ENV, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
 info = dict(CFG)
 
+# Bộ nhớ GPU khi nhận dạng mẫu train có nhiều file audio nhất (lịch sử + lượt cuối), như lúc chạy chung với vLLM
+PROBE = r"""
+import json, sys, time
+import torch
+sys.path.insert(0, ".")
+data = sys.argv[1]
+best = None
+for line in open(f"{data}/train/train.jsonl", encoding="utf-8"):
+    it = json.loads(line)
+    paths = [t["audio"] for t in it.get("history", []) if t.get("role") == "user" and t.get("audio")] + [it["audio"]]
+    if best is None or len(paths) > len(best[1]):
+        best = (it["id"], paths)
+from lifemate import asr
+paths = [f"{data}/train/{p}" for p in best[1]]
+free0, total = torch.cuda.mem_get_info()
+asr.transcribe(paths[:1])
+torch.cuda.reset_peak_memory_stats()
+t = time.monotonic()
+asr.transcribe(paths)
+dt = time.monotonic() - t
+gb = lambda b: round(b / 1e9, 2)
+print(json.dumps({"model": asr.MODEL, "batch": asr.BATCH_SIZE, "id": best[0], "files": len(paths), "s": round(dt, 2),
+                  "alloc_peak_gb": gb(torch.cuda.max_memory_allocated()), "reserved_peak_gb": gb(torch.cuda.max_memory_reserved()),
+                  "cuda_context_gb": gb(total - free0)}))
+"""
+
 
 def run(cmd, log=None, env=ENV, **kw):
     print("$", " ".join(cmd), flush=True)
@@ -88,6 +114,18 @@ try:
     if CFG["eval_base"]:
         evaluate("base", CFG["model"], ids)
     evaluate("ft", f"{FT}/merged", ids)
+    if CFG["probe"]:
+        open("/tmp/probe.py", "w", encoding="utf-8").write(PROBE)
+        run([PY, "-c", "from huggingface_hub import snapshot_download; snapshot_download('vinai/PhoWhisper-medium', "
+             "allow_patterns=['*.json', '*.txt', 'pytorch_model.bin'])"])
+        probes = []
+        for model in [f"{FT}/merged", "vinai/PhoWhisper-medium"]:
+            for batch in ["4", "16"]:
+                env = dict(OFFLINE, LIFEMATE_ASR_MODEL=model, LIFEMATE_ASR_DTYPE="float16", LIFEMATE_ASR_BATCH=batch)
+                p = subprocess.run([PY, "/tmp/probe.py", data], capture_output=True, text=True, env=env, cwd=SRC)
+                probes.append(json.loads(p.stdout.strip().splitlines()[-1]) if p.returncode == 0 else {"model": model, "batch": batch, "error": p.stderr[-500:]})
+                print(probes[-1], flush=True)
+        info["mem_probe"] = probes
 except Exception as e:
     info["error"] = repr(e)
     raise
@@ -113,7 +151,7 @@ def build(args, user: str, kernel_dir: Path) -> str:
     commit = sh("git", "rev-parse", "--short", "HEAD", cwd=REPO).strip()
     tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
     cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
-           "eval_base": args.eval_base}
+           "eval_base": args.eval_base, "probe": args.probe}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
@@ -132,6 +170,8 @@ def main():
     ap.add_argument("--train-args", default="", help="tham số cho finetune_asr.py, vd. \"--epochs 3 --lora-r 32\"")
     ap.add_argument("--eval-limit", type=int, default=0, help="chỉ đo N mẫu đầu của val (chạy thử); 0 = cả 300")
     ap.add_argument("--eval-base", action="store_true", help="đo thêm mô hình gốc trên cùng các mẫu để so")
+    ap.add_argument("--probe", action="store_true",
+                    help="đo bộ nhớ GPU khi nhận dạng mẫu nhiều audio nhất (lô 4 và 16), mô hình đã fine-tune và PhoWhisper-medium")
     ap.add_argument("--slug", default="lifemate-asr-ft")
     ap.add_argument("--dataset", default="mattmoon31/zac2026-lifemate-data")
     ap.add_argument("--allow-dirty", action="store_true")
