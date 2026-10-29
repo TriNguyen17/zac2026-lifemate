@@ -13,6 +13,8 @@ File này ghi những thay đổi của kế hoạch và repo, mục mới nhấ
 | **G1:** ASR medium + LoRA (lô 4) + agent `1ed316a` | 16,84 (14,77 / 20,00) | 15,0 / 35,2 | 3 |
 | ASR zero-shot + agent `1ed316a` | 11,42 (10,44 / 12,91) | 15,2 / 37,8 | 7 |
 
+**Đã nộp G1 lúc 2:17 ngày 30/10: 23,67 điểm public** (lần nộp thử không gọi tool: 5,99). Điểm public cao hơn val local (16,84) với cùng cấu hình, trong khi lần nộp thử thì khớp (val 6,00, public 5,99): nhiều khả năng public test dễ hơn tập val tách từ train. Đội theo dõi qua các lần nộp sau; không phân tích nội dung public test để chỉnh tập val (luật 4).
+
 G1 nộp đúng dòng in đậm. Public test đã chạy xong (634 dòng, 0 lỗi, `--validate` sạch) và PR #3 đã merge vào `main` lúc 2:15 sáng 30/10 (commit `e1699b9`), code suy luận giống hệt bản tạo file nộp. Phong: merge `main` mới vào các nhánh đang làm (`phong/prefill-budget`, `phong/sft-v0`) trước khi mở PR, để PR chỉ còn phần thay đổi mới.
 
 ### Bảng xếp hạng public: không dùng làm chuẩn

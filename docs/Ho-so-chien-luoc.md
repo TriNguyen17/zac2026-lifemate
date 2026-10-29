@@ -425,7 +425,7 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [ ] ASR zero-shot trên toàn bộ audio train và public test, lưu cache, đo WER/CER (A)
 - [x] Agent zero-shot với LLM \~4B trên transcript gold, ghi điểm local đầu tiên (B) — xong 29/10 ở PR #3: 23,57 trên Kaggle T4 (300 mẫu val)
 - [x] Script chạy bọc từng mẫu bằng `try/except` và giới hạn thời gian, luôn ghi đủ một dòng cho mỗi mẫu; kiểm tra bằng `python -m zaic_tools --validate` trước khi nộp (C)
-- [ ] Nối ASR + agent, chạy toàn bộ public test, `--validate`, **nộp lần đầu** (C) — mốc G1, 30/10. Ngày 28/10 đã chạy thử trọn pipeline trên Kaggle T4 bằng `scripts/kaggle_t4.py` với agent khung: 634 mẫu, 0 lỗi, `--validate` sạch; file giống hệt bài 5,99 nên không nộp lại
+- [x] Nối ASR + agent, chạy toàn bộ public test, `--validate`, **nộp lần đầu** (C) — mốc G1, 30/10. Ngày 28/10 đã chạy thử trọn pipeline trên Kaggle T4 bằng `scripts/kaggle_t4.py` với agent khung: 634 mẫu, 0 lỗi, `--validate` sạch; file giống hệt bài 5,99 nên không nộp lại. Đã nộp G1 lúc 2:17 ngày 30/10 (ASR PhoWhisper-medium + LoRA, agent PR #3): 23,67 điểm public, val local 16,84
 
 ### Giai đoạn 2 — Cải thiện (31/10–6/11)
 
