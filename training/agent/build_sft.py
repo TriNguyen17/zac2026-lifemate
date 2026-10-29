@@ -23,6 +23,7 @@ tool; token prompt agent đưa vào LLM ở mỗi bước là tiền tố của 
 n_tokens <= --max-tokens. File ra chứa dữ liệu train: để trong outputs/ hoặc Kaggle Dataset private, không đưa lên git (luật 8).
 """
 import argparse
+import hashlib
 import json
 import statistics
 import subprocess
@@ -149,13 +150,16 @@ def main():
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    def git(*a):
+    def git(*a):  # trên Kaggle code không kèm .git: trả về chuỗi rỗng
         return subprocess.run(["git", *a], cwd=REPO, capture_output=True, text=True).stdout.strip()
+
+    agent_py = (REPO / "lifemate/agent.py").read_bytes()
 
     n_tok = sorted(r["n_tokens"] for r in rows)
     meta = {
         "commit": git("rev-parse", "--short", "HEAD"), "agent_py_dirty": bool(git("status", "--porcelain", "lifemate/agent.py")),
-        "agent_py_sha": git("hash-object", "lifemate/agent.py"),  # sft_lora.py so với agent.py lúc train: lệch là dữ liệu cũ
+        # giống `git hash-object` nhưng không cần .git; sft_lora.py so với agent.py lúc train: lệch là dữ liệu cũ
+        "agent_py_sha": hashlib.sha1(b"blob %d\0" % len(agent_py) + agent_py).hexdigest(),
         "model": A.MODEL, "ids": args.ids, "n": len(rows),
         "kinds": {k: sum(r["kind"] == k for r in rows) for k in ("act", "ask", "empty")},
         "tokens": {"median": statistics.median(n_tok), "p95": n_tok[int(0.95 * (len(n_tok) - 1))], "max": n_tok[-1],
