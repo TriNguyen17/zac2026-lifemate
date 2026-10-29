@@ -3,6 +3,7 @@
     uv run python training/asr/kaggle_asr.py --train-args "--max-steps 30 --eval-every 15" --eval-limit 60 --eval-base  # chạy thử
     uv run python training/asr/kaggle_asr.py --train-args "--epochs 3"                                                 # chạy đủ
     uv run python training/asr/kaggle_asr.py --adapter-from lifemate-asr-ft-large --ct2 int8_float16 --probe       # gộp + CTranslate2
+    uv run python training/asr/kaggle_asr.py --model Qwen/Qwen3-ASR-0.6B-hf --eval-only --probe                       # đo zero-shot
     uv run python training/asr/kaggle_asr.py --fetch                                                                   # chỉ tải lại kết quả
 
 Cùng cách làm với scripts/kaggle_t4.py: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel
@@ -124,7 +125,7 @@ try:
     info["versions"] = subprocess.run([PY, "-c", "import torch, transformers, peft; print(torch.__version__, torch.version.cuda, "
                                        "transformers.__version__, peft.__version__)"], capture_output=True, text=True, env=ENV).stdout.strip()
     info["download_s"] = run([PY, "-c", "import sys; from huggingface_hub import snapshot_download; "
-                              "snapshot_download(sys.argv[1], allow_patterns=['*.json', '*.txt', 'pytorch_model.bin', '*.safetensors'])",
+                              "snapshot_download(sys.argv[1], allow_patterns=['*.json', '*.txt', '*.jinja', 'pytorch_model.bin', '*.safetensors'])",
                               CFG["model"]])
 
     data = os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/train/train.jsonl", recursive=True)[0]))
@@ -135,7 +136,10 @@ try:
         open(ids, "w").writelines(open(f"{SRC}/analysis/splits/val_ids.txt").readlines()[: CFG["eval_limit"]])
 
     os.makedirs(f"{OUT}/ft", exist_ok=True)
-    if CFG["adapter_from"]:  # không fine-tune lại: gộp adapter từ output của kernel trước (gắn qua kernel_sources)
+    if CFG["eval_only"]:  # chỉ đo mô hình có sẵn (zero-shot), không fine-tune
+        model_dir = CFG["model"]
+        evaluate("base", model_dir, ids)
+    elif CFG["adapter_from"]:  # không fine-tune lại: gộp adapter từ output của kernel trước (gắn qua kernel_sources)
         adapter = os.path.dirname(glob.glob("/kaggle/input/**/ft/adapter/adapter_config.json", recursive=True)[0])
         info["adapter"] = adapter
         open("/tmp/merge.py", "w", encoding="utf-8").write(MERGE)
@@ -147,18 +151,20 @@ try:
         for name in ["summary.json", "train_log.jsonl"]:
             shutil.copy(f"{FT}/{name}", f"{OUT}/ft/{name}")
         shutil.copytree(f"{FT}/adapter", f"{OUT}/ft/adapter", dirs_exist_ok=True)
-    if CFG["save_merged"]:  # môi trường infer/Docker không có peft: cần bản đã gộp LoRA
+    if not CFG["eval_only"] and CFG["save_merged"]:  # môi trường infer/Docker không có peft: cần bản đã gộp LoRA
         shutil.copytree(f"{FT}/merged", f"{OUT}/ft/merged", dirs_exist_ok=True)
-    model_dir = f"{FT}/merged"
-    if CFG["ct2"]:  # CTranslate2 phải chuyển từ bản đã gộp
+    if not CFG["eval_only"]:
+        model_dir = f"{FT}/merged"
+    if CFG["ct2"] and not CFG["eval_only"]:  # CTranslate2 phải chuyển từ bản đã gộp
         info["ct2_s"] = run([f"{SRC}/.venv/bin/ct2-transformers-converter", "--model", f"{FT}/merged", "--output_dir", f"{FT}/ct2",
                              "--quantization", CFG["ct2"], "--copy_files", "tokenizer.json", "preprocessor_config.json"], env=OFFLINE, cwd=SRC)
         model_dir = f"{FT}/ct2"
         if CFG["save_merged"]:
             shutil.copytree(model_dir, f"{OUT}/ft/ct2", dirs_exist_ok=True)
-    if CFG["eval_base"]:
+    if CFG["eval_base"] and not CFG["eval_only"]:
         evaluate("base", CFG["model"], ids)
-    evaluate("ft", model_dir, ids)
+    if not CFG["eval_only"]:
+        evaluate("ft", model_dir, ids)
     if CFG["probe"]:
         open("/tmp/probe.py", "w", encoding="utf-8").write(PROBE)
         run([PY, "-c", "from huggingface_hub import snapshot_download; snapshot_download('vinai/PhoWhisper-medium', "
@@ -197,7 +203,7 @@ def build(args, user: str, kernel_dir: Path) -> str:
     tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
     cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
            "eval_base": args.eval_base, "probe": args.probe, "save_merged": args.save_merged,
-           "adapter_from": args.adapter_from, "ct2": args.ct2}
+           "adapter_from": args.adapter_from, "ct2": args.ct2, "eval_only": args.eval_only}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
@@ -220,6 +226,7 @@ def main():
                     help="đo bộ nhớ GPU khi nhận dạng mẫu nhiều audio nhất (lô 4 và 16), mô hình đã fine-tune và PhoWhisper-medium")
     ap.add_argument("--save-merged", action="store_true",
                     help="giữ bản đã gộp LoRA (fp16, vài GB) trong output Kaggle; --fetch không tải về, tải riêng khi cần")
+    ap.add_argument("--eval-only", action="store_true", help="không fine-tune: chỉ đo --model như có sẵn (zero-shot)")
     ap.add_argument("--adapter-from", help="không fine-tune: gộp adapter LoRA trong output của kernel này (vd. lifemate-asr-ft-large)")
     ap.add_argument("--ct2", help="chuyển bản đã gộp sang CTranslate2 rồi đo qua faster-whisper, vd. int8_float16")
     ap.add_argument("--slug", default="lifemate-asr-ft")

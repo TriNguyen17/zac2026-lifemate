@@ -6,7 +6,8 @@ Hợp đồng giao cho người khác (mục 6 của Hồ sơ chiến lược): 
   LIFEMATE_ASR_DTYPE=float32 cho GPU không có tensor core (GTX 16xx); LIFEMATE_ASR_BATCH đặt số file mỗi lô;
   LIFEMATE_ASR_NORMALIZE=1 đổi số đọc bằng chữ sang chữ số (normalize_numbers).
   Thư mục CTranslate2 (có model.bin, chuyển bằng ct2-transformers-converter) chạy qua faster-whisper; kiểu số đặt bằng
-  LIFEMATE_ASR_CT2_COMPUTE (mặc định int8_float16).
+  LIFEMATE_ASR_CT2_COMPUTE (mặc định int8_float16). Mô hình Qwen3-ASR (model_type qwen3_asr, vd. Qwen/Qwen3-ASR-0.6B-hf)
+  chạy qua Transformers, ép tiếng Việt.
 - Luật 10: greedy (num_beams=1, do_sample=False) với một giá trị temperature=0.0, không dùng dãy fallback; cố định seed.
   faster-whisper mặc định beam 5 kèm dãy temperature dự phòng nên phải truyền beam_size=1, temperature=0.0 và tắt các ngưỡng.
 - Luật 5: chỉ đọc mô hình từ cache/thư mục cục bộ (local_files_only), không gọi Internet.
@@ -17,7 +18,7 @@ import os
 import numpy as np
 import soundfile as sf
 import torch
-from transformers import WhisperForConditionalGeneration, WhisperProcessor, set_seed
+from transformers import AutoConfig, WhisperForConditionalGeneration, WhisperProcessor, set_seed
 
 MODEL = os.environ.get("LIFEMATE_ASR_MODEL", "vinai/PhoWhisper-medium")
 BATCH_SIZE = int(os.environ.get("LIFEMATE_ASR_BATCH", "16"))
@@ -41,11 +42,12 @@ _PUNCT = ".,!?;:…\"'()"
 
 _model = None
 _processor = None
+_qwen3 = False  # mô hình nạp vào là Qwen3-ASR (biết sau khi đọc config.json)
 
 
 def _load():
     """Nạp mô hình một lần cho cả lượt chạy."""
-    global _model, _processor
+    global _model, _processor, _qwen3
     if _model is None:
         set_seed(SEED)
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -56,8 +58,15 @@ def _load():
                                   local_files_only=True)
             return _model, None
         dtype = getattr(torch, DTYPE) if device == "cuda" else torch.float32
-        _processor = WhisperProcessor.from_pretrained(MODEL, local_files_only=True)
-        _model = WhisperForConditionalGeneration.from_pretrained(MODEL, dtype=dtype, local_files_only=True)
+        _qwen3 = AutoConfig.from_pretrained(MODEL, local_files_only=True).model_type == "qwen3_asr"
+        if _qwen3:
+            from transformers import AutoModelForMultimodalLM, AutoProcessor
+
+            _processor = AutoProcessor.from_pretrained(MODEL, local_files_only=True)
+            _model = AutoModelForMultimodalLM.from_pretrained(MODEL, dtype=dtype, local_files_only=True)
+        else:
+            _processor = WhisperProcessor.from_pretrained(MODEL, local_files_only=True)
+            _model = WhisperForConditionalGeneration.from_pretrained(MODEL, dtype=dtype, local_files_only=True)
         _model.to(device).eval()
     return _model, _processor
 
@@ -92,6 +101,17 @@ def _generate(model, processor, audios: list[np.ndarray], long_form: bool) -> li
             return_timestamps=long_form,
         )
     return [text.strip() for text in processor.batch_decode(ids, skip_special_tokens=True)]
+
+
+@torch.inference_mode()
+def _generate_qwen3(model, processor, audios: list[np.ndarray]) -> list[str]:
+    # Ép tiếng Việt (prefill "language Vietnamese<asr_text>"); processor pad bên trái, tự xử lý audio dài hơn 30 giây.
+    # Greedy (luật 10): do_sample=False, num_beams=1
+    inputs = processor.apply_transcription_request(audio=audios, language=["vi"] * len(audios))
+    inputs = inputs.to(model.device, model.dtype)
+    ids = model.generate(**inputs, do_sample=False, num_beams=1)
+    texts = processor.decode(ids[:, inputs["input_ids"].shape[1]:], return_format="transcription_only")
+    return [t.strip() for t in texts]
 
 
 def _generate_ct2(model, audio: np.ndarray) -> str:
@@ -210,8 +230,13 @@ def transcribe(paths: list[str]) -> list[str]:
         return []
     model, processor = _load()
     audios = [_read(p) for p in paths]
-    if CT2:
-        texts = [_generate_ct2(model, a) for a in audios]
+    if CT2 or _qwen3:
+        if CT2:
+            texts = [_generate_ct2(model, a) for a in audios]
+        else:
+            texts = []
+            for start in range(0, len(audios), BATCH_SIZE):
+                texts += _generate_qwen3(model, processor, audios[start:start + BATCH_SIZE])
         return [normalize_numbers(t) for t in texts] if NORMALIZE else texts
     texts = [""] * len(paths)
     for long_form in (False, True):
