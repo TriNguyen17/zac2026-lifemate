@@ -2,6 +2,12 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 29/10/2026 (tối) — đính chính cách đặt bộ nhớ cho vLLM
+
+Mục bên dưới từng ghi "thay `gpu_memory_utilization` bằng `kv_cache_memory_bytes`". Như vậy là thiếu, Phong phát hiện khi chạy thử. Lúc khởi động, vLLM 0.32 luôn kiểm tra bộ nhớ GPU còn trống có ít nhất `gpu_memory_utilization` × tổng bộ nhớ (mặc định 0.9), kể cả khi đã đặt `kv_cache_memory_bytes`. ASR nạp trước chiếm khoảng 1,9 GB, nên để mặc định 0.9 thì vLLM không khởi động được.
+
+Cách đặt đúng: giữ `gpu_memory_utilization` (vd. 0.8, đủ thấp để qua bước kiểm tra khi ASR đã nạp) và đặt thêm `kv_cache_memory_bytes` khoảng 2,5 GiB nếu muốn KV cache cùng cỡ trên T4 và A30. Khi có `kv_cache_memory_bytes`, cỡ KV cache lấy theo giá trị này; `gpu_memory_utilization` chỉ còn dùng cho bước kiểm tra lúc khởi động.
+
 ## 29/10/2026 — môi trường CUDA 12.9, đo trên Kaggle T4, bài học từ Zalo AI Summit 2025
 
 ### Việc làm ngay (cả hai)
@@ -62,7 +68,7 @@ Prefill chậm vì T4 không có FlashAttention; A30 có nên sẽ nhanh hơn nh
 ### Việc của Phong (B)
 
 - Sáng 29/10: push `phong/agent-zeroshot`, mở Pull Request theo mẫu, nhắn Trí. Chỉ sửa `lifemate/agent.py` và file trong `analysis/`.
-- LLM dùng `dtype="float16"`. Nên thay `gpu_memory_utilization` bằng `kv_cache_memory_bytes` khoảng 2,5 GiB (đủ 16.384 token) để vLLM chiếm cùng một lượng bộ nhớ trên T4 và A30.
+- LLM dùng `dtype="float16"`. Đặt thêm `kv_cache_memory_bytes` khoảng 2,5 GiB (đủ 16.384 token) để KV cache có cùng cỡ trên T4 và A30, nhưng vẫn phải giữ `gpu_memory_utilization` (vd. 0.8): xem đính chính 29/10 ở đầu file.
 - `warmup()` chạy thử một prompt dài và một lượt sinh, để Triton biên dịch kernel trước khi tính giờ từng mẫu.
 - Prompt: chỉ đưa tool của app đã cài, nén schema, phần chung cố định ở đầu để trúng prefix cache, giới hạn số token sinh mỗi bước.
 - Chạy val trên Kaggle thêm `--env LIFEMATE_ASR_BATCH=4`.
