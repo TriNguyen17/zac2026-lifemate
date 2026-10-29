@@ -557,7 +557,7 @@ Năm mục đáng thêm nhất, kèm một cái nên tránh. Giấy phép đã t
 
 | Người | Repo / tính năng | Vì sao đáng thử | Lưu ý |
 | --- | --- | --- | --- |
-| Huy (A) | `QwenLM/Qwen3-ASR` (bản 0.6B và 1.7B) | Mô hình ASR mới ra đầu 2026, hỗ trợ tiếng Việt, Apache-2.0. Nên đưa vào vòng so WER cùng PhoWhisper và whisper-large-v3-turbo | Tổng tham số phải dưới 6B: Qwen3-4B + ASR 1.7B ≈ 5,7B là sát giới hạn, bản 0.6B an toàn hơn |
+| Huy (A) | `QwenLM/Qwen3-ASR` (bản 0.6B và 1.7B) | Mô hình ASR mới ra đầu 2026, hỗ trợ tiếng Việt, Apache-2.0. Nên đưa vào vòng so WER cùng PhoWhisper và whisper-large-v3-turbo | Tổng tham số phải dưới 6B: bản 1.7B thực tế có 2,04B tham số (Huy đếm; HF ghi 2,35B), cộng Qwen3-4B (4,02B) là trên 6B nên không dùng được; bản 0.6B hợp lệ. Huy đo 29/10: Qwen3-ASR-0.6B gốc WER 34,5%, kém PhoWhisper-medium gốc (28,7%) và medium + LoRA (13,3%) |
 | Phong (B) | Dataset `Team-ACE/ToolACE` | Dữ liệu gọi tool nhiều lượt, hơn 26.000 API khác nhau, Apache-2.0. Giúp mô hình quen đọc schema lạ | Tiếng Anh; trộn tỉ lệ nhỏ với dữ liệu train tiếng Việt |
 | Phong (B) | Kỹ thuật “function masking” của Hammer (bài arXiv 2410.04587) | Khi train, đổi tên tool và tham số thành tên ngẫu nhiên để mô hình phải đọc mô tả thay vì nhớ tên. Hợp với 11 app mới ở public test | Chỉ lấy ý tưởng, tự cài vào bước tạo dữ liệu; không cần dùng model Hammer |
 | Trí (C) | vLLM batch invariance (`VLLM_BATCH_INVARIANT=1`) | Kết quả không phụ thuộc cách gom batch, nên hai lần chạy ra cùng hash | Tài liệu các bản vLLM ghi yêu cầu GPU khác nhau (compute capability 8.0 hoặc 9.0); A30 là 8.0, T4 không hỗ trợ. Phải thử trên GPU thuê ở giai đoạn 3 |

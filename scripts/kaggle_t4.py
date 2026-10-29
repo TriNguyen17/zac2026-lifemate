@@ -5,6 +5,10 @@
     uv run python scripts/kaggle_t4.py --split public_test --fetch                          # chỉ tải lại kết quả lần chạy trước
     uv run python scripts/kaggle_t4.py --split train --smoke-only --slug lifemate-t4-vllm   # chỉ đo vLLM + ASR (bộ nhớ, tốc độ)
     uv run python scripts/kaggle_t4.py --split train --ids analysis/splits/val_ids.txt --env LIFEMATE_ASR_BATCH=4   # thêm biến môi trường
+    uv run python scripts/kaggle_t4.py --split public_test --asr-dataset mattmoon31/zac2026-asr-phowhisper-medium-lora \
+        --env LIFEMATE_ASR_BATCH=4 --no-smoke                                              # ASR medium + LoRA của Huy
+    uv run python scripts/kaggle_t4.py --split train --ids analysis/splits/val_ids.txt --script analysis/eval_agent_gold.py \
+        --slug lifemate-t4-gold --no-smoke                                                  # agent trên transcript đúng
 
 Cách làm: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel Kaggle private, chạy trên
 GPU T4 với Kaggle Dataset private của đội. Trên Kaggle, script cài đúng thư viện nhóm infer theo uv.lock (giống Docker),
@@ -25,7 +29,7 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-CODE_PATHS = ["pyproject.toml", "uv.lock", "lifemate", "scripts", "analysis/splits"]  # không đưa docs/ và code chấm lên Kaggle
+CODE_PATHS = ["pyproject.toml", "uv.lock", "lifemate", "scripts", "analysis"]  # analysis/ cho các script đo trên val; không đưa docs/
 
 REMOTE = r'''# Sinh tự động bởi scripts/kaggle_t4.py; sửa ở đó, không sửa ở đây.
 import base64, glob, io, json, os, subprocess, sys, tarfile, time
@@ -133,9 +137,14 @@ try:
     cats = glob.glob(f"/kaggle/input/**/{CFG['split']}/{CFG['split']}_tools_catalog.json", recursive=True)
     data = os.path.dirname(cats[0])
     info["data"] = data
+    if CFG["asr_dataset"]:  # mô hình ASR từ Kaggle Dataset private của đội (repo HF private cần token)
+        found = glob.glob(f"/kaggle/input/**/{CFG['asr_dataset']}/config.json", recursive=True)
+        for e in (ENV, OFFLINE):
+            e["LIFEMATE_ASR_MODEL"] = os.path.dirname(found[0])
+        info["asr_model"] = os.path.dirname(found[0])
     ids = ["--ids", CFG["ids"]] if CFG["ids"] else []
     if not CFG["smoke_only"]:
-        info["predict_s"] = run([PY, "scripts/predict.py", "--data", data, "--out", f"{OUT}/submission.jsonl", *ids, *CFG["predict_args"]],
+        info["predict_s"] = run([PY, CFG["script"], "--data", data, "--out", f"{OUT}/submission.jsonl", *ids, *CFG["predict_args"]],
                                 log=f"{OUT}/predict.log", env=OFFLINE, cwd=SRC)
         summary = [l for l in open(f"{OUT}/predict.log", encoding="utf-8") if " dòng -> " in l]
         info["predict_summary"] = summary[-1].strip() if summary else None
@@ -180,15 +189,21 @@ def build(args, user: str, kernel_dir: Path) -> str:
     if args.ids and not (REPO / args.ids).is_file():
         raise SystemExit(f"Không thấy {args.ids} trong repo")
     tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
-    cfg = {"commit": commit, "split": args.split, "ids": args.ids, "predict_args": args.predict_args.split(),
+    if not (REPO / args.script).is_file():
+        raise SystemExit(f"Không thấy {args.script} trong repo")
+    if args.script.startswith("analysis/") and "test" in args.split:
+        raise SystemExit("Script trong analysis/ chỉ chạy trên train/validation (luật 4)")
+    cfg = {"commit": commit, "split": args.split, "ids": args.ids, "script": args.script, "predict_args": args.predict_args.split(),
            "smoke": not args.no_smoke, "smoke_only": args.smoke_only, "gmu": args.gmu,
-           "env": dict(kv.split("=", 1) for kv in args.env)}
+           "env": dict(kv.split("=", 1) for kv in args.env),
+           "asr_dataset": args.asr_dataset.split("/")[-1] if args.asr_dataset else ""}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
     meta = {"id": f"{user}/{args.slug}", "title": args.slug, "code_file": "run.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_tpu": False, "enable_internet": True,
-            "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset], "competition_sources": [],
+            "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset] + ([args.asr_dataset] if args.asr_dataset else []),
+            "competition_sources": [],
             "kernel_sources": [], "model_sources": []}
     assert meta["is_private"]  # luật 8
     (kernel_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
@@ -201,7 +216,11 @@ def main():
     ap.add_argument("--ids", help="file id trong repo, vd. analysis/splits/val_ids.txt")
     ap.add_argument("--slug", help="tên kernel trên Kaggle; mặc định lifemate-t4-<split>")
     ap.add_argument("--dataset", default="mattmoon31/zac2026-lifemate-data")
-    ap.add_argument("--predict-args", default="", help="tham số thêm cho predict.py, vd. \"--time-limit 20\"")
+    ap.add_argument("--asr-dataset", help="Kaggle Dataset chứa mô hình ASR, đặt LIFEMATE_ASR_MODEL vào đó, "
+                    "vd. mattmoon31/zac2026-asr-phowhisper-medium-lora")
+    ap.add_argument("--script", default="scripts/predict.py",
+                    help="script chạy thay predict.py, cùng tham số --data/--out/--ids, vd. analysis/eval_agent_gold.py")
+    ap.add_argument("--predict-args", default="", help="tham số thêm cho script, vd. \"--time-limit 20\"")
     ap.add_argument("--env", action="append", default=[], metavar="TÊN=GIÁ_TRỊ",
                     help="biến môi trường cho predict.py trên Kaggle, lặp lại được, vd. --env LIFEMATE_ASR_BATCH=4")
     ap.add_argument("--gmu", type=float, default=0.8, help="gpu_memory_utilization khi nạp thử vLLM")
