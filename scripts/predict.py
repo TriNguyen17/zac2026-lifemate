@@ -84,7 +84,7 @@ def main():
 
     from lifemate import agent
     from lifemate.agent import run_agent
-    from lifemate.asr import transcribe
+    from lifemate.asr import build_vocab, transcribe
 
     items = [json.loads(line) for line in open(split_dir / f"{split}.jsonl", encoding="utf-8") if line.strip()]
     if args.ids:
@@ -126,7 +126,9 @@ def main():
             try:
                 x = model_input(item)
                 user_audio = [t["audio"] for t in x["history"] if t.get("role") == "user" and t.get("audio")]
-                texts = transcribe([str(split_dir / p) for p in user_audio + [x["audio"]]])
+                # LIFEMATE_ASR_VOCAB=1: gợi ý từ vựng cho ASR, chỉ lấy từ input của mẫu (hồ sơ, tool_results của lịch sử)
+                vocab = build_vocab(x["context"], x["history"]) if os.environ.get("LIFEMATE_ASR_VOCAB") == "1" else None
+                texts = transcribe([str(split_dir / p) for p in user_audio + [x["audio"]]], vocab=vocab)
                 for turn, text in zip([t for t in x["history"] if t.get("role") == "user" and t.get("audio")], texts):
                     turn["transcript"] = text
                 run_agent(texts[-1], x["context"], x["history"], env, deadline, catalog)

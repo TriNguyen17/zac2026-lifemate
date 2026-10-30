@@ -47,7 +47,7 @@ OFFLINE = dict(ENV, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
 info = dict(CFG)
 
 SMOKE = r"""
-import glob, json, sys, time
+import glob, json, os, sys, time
 import torch
 sys.path.insert(0, ".")
 
@@ -63,7 +63,7 @@ def main():
     transcribe([sorted(glob.glob(f"{data}/audio/*/*.wav"))[0]])
     res["asr_load_s"], res["used_after_asr_gb"] = round(time.monotonic() - t, 1), gb()
     t = time.monotonic()
-    llm = LLM(model="Qwen/Qwen3-4B-Instruct-2507", dtype="half", max_model_len=16384, gpu_memory_utilization=gmu,
+    llm = LLM(model=os.environ.get("LIFEMATE_LLM", "Qwen/Qwen3-4B-Instruct-2507"), dtype="half", max_model_len=16384, gpu_memory_utilization=gmu,
               enable_prefix_caching=True, seed=2026)
     res["llm_load_s"], res["used_after_llm_gb"] = round(time.monotonic() - t, 1), gb()
     tok = llm.get_tokenizer()
@@ -130,18 +130,20 @@ try:
     info["install_s"] = run(["uv", "sync", "--frozen", "--extra", "infer"], cwd=SRC)
     info["versions"] = subprocess.run([PY, "-c", "import torch, vllm, transformers; print(torch.__version__, torch.version.cuda, "
                                        "vllm.__version__, transformers.__version__)"], capture_output=True, text=True, env=ENV).stdout.strip()
-    pats = json.dumps(MODELS)
+    pats = json.dumps({m: p for m, p in MODELS.items() if not (CFG["llm_dataset"] and m.startswith("Qwen/"))})
     info["download_s"] = run([PY, "-c", "import json; from huggingface_hub import snapshot_download; "
                               f"[snapshot_download(m, allow_patterns=p) for m, p in json.loads({pats!r}).items()]"])
 
     cats = glob.glob(f"/kaggle/input/**/{CFG['split']}/{CFG['split']}_tools_catalog.json", recursive=True)
     data = os.path.dirname(cats[0])
     info["data"] = data
-    if CFG["asr_dataset"]:  # mô hình ASR từ Kaggle Dataset private của đội (repo HF private cần token)
-        found = glob.glob(f"/kaggle/input/**/{CFG['asr_dataset']}/config.json", recursive=True)
-        for e in (ENV, OFFLINE):
-            e["LIFEMATE_ASR_MODEL"] = os.path.dirname(found[0])
-        info["asr_model"] = os.path.dirname(found[0])
+    # Mô hình đã fine-tune từ Kaggle Dataset private của đội (repo HF private cần token): thư mục có config.json
+    for key, var in (("asr_dataset", "LIFEMATE_ASR_MODEL"), ("llm_dataset", "LIFEMATE_LLM")):
+        if CFG[key]:
+            found = sorted(glob.glob(f"/kaggle/input/**/{CFG[key]}/**/config.json", recursive=True), key=len)
+            for e in (ENV, OFFLINE):
+                e[var] = os.path.dirname(found[0])
+            info[var] = os.path.dirname(found[0])
     ids = ["--ids", CFG["ids"]] if CFG["ids"] else []
     if not CFG["smoke_only"]:
         info["predict_s"] = run([PY, CFG["script"], "--data", data, "--out", f"{OUT}/submission.jsonl", *ids, *CFG["predict_args"]],
@@ -196,13 +198,15 @@ def build(args, user: str, kernel_dir: Path) -> str:
     cfg = {"commit": commit, "split": args.split, "ids": args.ids, "script": args.script, "predict_args": args.predict_args.split(),
            "smoke": not args.no_smoke, "smoke_only": args.smoke_only, "gmu": args.gmu,
            "env": dict(kv.split("=", 1) for kv in args.env),
-           "asr_dataset": args.asr_dataset.split("/")[-1] if args.asr_dataset else ""}
+           "asr_dataset": args.asr_dataset.split("/")[-1] if args.asr_dataset else "",
+           "llm_dataset": args.llm_dataset.split("/")[-1] if args.llm_dataset else ""}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
     meta = {"id": f"{user}/{args.slug}", "title": args.slug, "code_file": "run.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_tpu": False, "enable_internet": True,
-            "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset] + ([args.asr_dataset] if args.asr_dataset else []),
+            "machine_shape": "NvidiaTeslaT4",
+            "dataset_sources": [args.dataset] + [d for d in (args.asr_dataset, args.llm_dataset) if d],
             "competition_sources": [],
             "kernel_sources": [], "model_sources": []}
     assert meta["is_private"]  # luật 8
@@ -218,6 +222,8 @@ def main():
     ap.add_argument("--dataset", default="mattmoon31/zac2026-lifemate-data")
     ap.add_argument("--asr-dataset", help="Kaggle Dataset chứa mô hình ASR, đặt LIFEMATE_ASR_MODEL vào đó, "
                     "vd. mattmoon31/zac2026-asr-phowhisper-medium-lora")
+    ap.add_argument("--llm-dataset", help="Kaggle Dataset chứa LLM đã gộp LoRA, đặt LIFEMATE_LLM vào đó (bỏ tải Qwen gốc), "
+                    "vd. phonlm/zac2026-qwen3-4b-sft")
     ap.add_argument("--script", default="scripts/predict.py",
                     help="script chạy thay predict.py, cùng tham số --data/--out/--ids, vd. analysis/eval_agent_gold.py")
     ap.add_argument("--predict-args", default="", help="tham số thêm cho script, vd. \"--time-limit 20\"")
