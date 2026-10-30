@@ -440,7 +440,7 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [x] Thêm bước `env.validate` trước mỗi lời gọi, sửa một lần rồi bỏ nếu vẫn lỗi — mục 14.1 (B) — xong 29/10 ở PR #3
 - [ ] Thử từng luật chặn lời gọi trước khi gửi vào ToolEnv (dừng ngay sau ask\_missing\_info, không đọc lại điều lịch sử đã có, bỏ lệnh đọc trùng) trên validation — mục 14.2 (B viết, C đo)
 - [x] Sắp xếp mẫu sai theo số điểm bị mất, ưu tiên lỗi lệnh ghi — mục 14.3 (C)
-- [ ] Thử `hotwords` / `initial_prompt` cho ASR, chỉ giữ nếu WER giảm — mục 14.4 (A)
+- [x] Thử `hotwords` / `initial_prompt` cho ASR, chỉ giữ nếu WER giảm — mục 14.4 (A) — đã thử 30/10 (PR #4, prompt\_ids từ hồ sơ và lịch sử): tên riêng sai 22% xuống 19%, nhưng điểm cả pipeline giảm từ 20,83 xuống 19,49 nên để tắt
 - [x] Thêm cột điểm local cạnh điểm public trong bảng theo dõi lần nộp — mục 14.5 (C)
 - [x] Docker khung: đóng gói bản baseline thành image, chạy được với `--network none` — trước 3/11 (C) — xong 27/10: image lifemate:khung (26,9 GB), ra đúng file nộp 5,99, thấy GPU
 - [ ] **Đóng băng tính năng** — mốc G2, 6/11: sau ngày này chỉ sửa lỗi
