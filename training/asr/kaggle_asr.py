@@ -4,6 +4,8 @@
     uv run python training/asr/kaggle_asr.py --train-args "--epochs 3"                                                 # chạy đủ
     uv run python training/asr/kaggle_asr.py --adapter-from lifemate-asr-ft-large --ct2 int8_float16 --probe       # gộp + CTranslate2
     uv run python training/asr/kaggle_asr.py --model Qwen/Qwen3-ASR-0.6B-hf --eval-only --probe                       # đo zero-shot
+    uv run python training/asr/kaggle_asr.py --eval-only --model-dataset mattmoon31/zac2026-asr-phowhisper-medium-lora \
+        --eval-variants "|--vocab|--vocab --vocab-apps"                                                             # so gợi ý từ vựng
     uv run python training/asr/kaggle_asr.py --fetch                                                                   # chỉ tải lại kết quả
 
 Cùng cách làm với scripts/kaggle_t4.py: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel
@@ -107,9 +109,9 @@ def run(cmd, log=None, env=ENV, **kw):
     return round(time.monotonic() - t, 1)
 
 
-def evaluate(name, model, ids):
+def evaluate(name, model, ids, extra=()):
     env = dict(OFFLINE, LIFEMATE_ASR_MODEL=model, LIFEMATE_ASR_DTYPE="float16", LIFEMATE_ASR_BATCH="16")
-    info[f"eval_{name}_s"] = run([PY, "analysis/eval_asr.py", "--root", data, "--ids", ids, "--out", f"{OUT}/val_{name}.jsonl"],
+    info[f"eval_{name}_s"] = run([PY, "analysis/eval_asr.py", "--root", data, "--ids", ids, "--out", f"{OUT}/val_{name}.jsonl", *extra],
                                  log=f"{OUT}/eval_{name}.log", env=env, cwd=SRC)
 
 
@@ -124,9 +126,14 @@ try:
     info["install_s"] = run(["uv", "sync", "--frozen", "--extra", "asr"], cwd=SRC)
     info["versions"] = subprocess.run([PY, "-c", "import torch, transformers, peft; print(torch.__version__, torch.version.cuda, "
                                        "transformers.__version__, peft.__version__)"], capture_output=True, text=True, env=ENV).stdout.strip()
-    info["download_s"] = run([PY, "-c", "import sys; from huggingface_hub import snapshot_download; "
-                              "snapshot_download(sys.argv[1], allow_patterns=['*.json', '*.txt', '*.jinja', 'pytorch_model.bin', '*.safetensors'])",
-                              CFG["model"]])
+    if CFG["model_dataset"]:  # mô hình nằm trong Kaggle Dataset (vd. bản đã gộp LoRA của đội): không tải từ Hugging Face
+        slug = CFG["model_dataset"].split("/")[-1]
+        cfgs = sorted(glob.glob(f"/kaggle/input/**/{slug}/**/config.json", recursive=True), key=len)
+        CFG["model"] = info["model"] = os.path.dirname(cfgs[0])
+    else:
+        info["download_s"] = run([PY, "-c", "import sys; from huggingface_hub import snapshot_download; "
+                                  "snapshot_download(sys.argv[1], allow_patterns=['*.json', '*.txt', '*.jinja', 'pytorch_model.bin', '*.safetensors'])",
+                                  CFG["model"]])
 
     data = os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/train/train.jsonl", recursive=True)[0]))
     info["data"] = data
@@ -136,9 +143,10 @@ try:
         open(ids, "w").writelines(open(f"{SRC}/analysis/splits/val_ids.txt").readlines()[: CFG["eval_limit"]])
 
     os.makedirs(f"{OUT}/ft", exist_ok=True)
-    if CFG["eval_only"]:  # chỉ đo mô hình có sẵn (zero-shot), không fine-tune
+    if CFG["eval_only"]:  # chỉ đo mô hình có sẵn, không fine-tune; mỗi biến thể là một bộ tham số cho eval_asr.py
         model_dir = CFG["model"]
-        evaluate("base", model_dir, ids)
+        for i, extra in enumerate(CFG["eval_variants"] or [""]):
+            evaluate(f"base{i}" if CFG["eval_variants"] else "base", model_dir, ids, extra.split())
     elif CFG["adapter_from"]:  # không fine-tune lại: gộp adapter từ output của kernel trước (gắn qua kernel_sources)
         adapter = os.path.dirname(glob.glob("/kaggle/input/**/ft/adapter/adapter_config.json", recursive=True)[0])
         info["adapter"] = adapter
@@ -203,13 +211,14 @@ def build(args, user: str, kernel_dir: Path) -> str:
     tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
     cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
            "eval_base": args.eval_base, "probe": args.probe, "save_merged": args.save_merged,
-           "adapter_from": args.adapter_from, "ct2": args.ct2, "eval_only": args.eval_only}
+           "adapter_from": args.adapter_from, "ct2": args.ct2, "eval_only": args.eval_only,
+           "model_dataset": args.model_dataset, "eval_variants": [v.strip() for v in args.eval_variants.split("|")] if args.eval_variants else []}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
     meta = {"id": f"{user}/{args.slug}", "title": args.slug, "code_file": "run.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_tpu": False, "enable_internet": True,
-            "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset], "competition_sources": [],
+            "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset] + ([args.model_dataset] if args.model_dataset else []), "competition_sources": [],
             "kernel_sources": [f"{user}/{args.adapter_from}"] if args.adapter_from else [], "model_sources": []}
     assert meta["is_private"]  # luật 8
     (kernel_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
@@ -227,6 +236,8 @@ def main():
     ap.add_argument("--save-merged", action="store_true",
                     help="giữ bản đã gộp LoRA (fp16, vài GB) trong output Kaggle; --fetch không tải về, tải riêng khi cần")
     ap.add_argument("--eval-only", action="store_true", help="không fine-tune: chỉ đo --model như có sẵn (zero-shot)")
+    ap.add_argument("--model-dataset", help="lấy mô hình từ Kaggle Dataset này (vd. mattmoon31/zac2026-asr-phowhisper-medium-lora)")
+    ap.add_argument("--eval-variants", help='với --eval-only: các bộ tham số cho eval_asr.py, cách nhau bằng "|", vd. "|--vocab"')
     ap.add_argument("--adapter-from", help="không fine-tune: gộp adapter LoRA trong output của kernel này (vd. lifemate-asr-ft-large)")
     ap.add_argument("--ct2", help="chuyển bản đã gộp sang CTranslate2 rồi đo qua faster-whisper, vd. int8_float16")
     ap.add_argument("--slug", default="lifemate-asr-ft")
