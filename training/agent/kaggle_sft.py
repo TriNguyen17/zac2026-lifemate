@@ -41,11 +41,11 @@ CODE = "__CODE__"
 SRC, OUT, FT, SFT = "/tmp/lifemate", "/kaggle/working", "/tmp/ft", "/tmp/sft/train.jsonl"
 PY, INFER = "/tmp/lifemate/.venv/bin/python", "/tmp/venv-infer"
 # Một GPU như máy chấm; Python 3.11 như Docker; cache, dữ liệu SFT và mô hình nằm ngoài /kaggle/working để không lẫn vào output
-ENV = dict(os.environ, PYTHONIOENCODING="utf-8", HF_HOME="/tmp/hf", UV_PYTHON="3.11", UV_PYTHON_DOWNLOADS="automatic",
-           UV_CACHE_DIR="/tmp/uv-cache", CUDA_VISIBLE_DEVICES="0", PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1",
-           # Trên Kaggle, Unsloth nạp tokenizer từ /tmp/huggingface_tokenizers_cache thay cho HF_HOME, nên offline thì lỗi
-           # (kernel f7026ac, 30/10); tắt nhận diện Kaggle để nạp giống trên máy
-           UNSLOTH_IS_KAGGLE="0")
+# Unsloth thấy biến COLAB_* (kernel Kaggle có ~10 biến) hoặc nhận ra Kaggle thì nạp tokenizer từ thư mục cache riêng
+# (huggingface_tokenizers_cache) thay cho HF_HOME, nên offline thì lỗi (kernel f7026ac, ead9596): bỏ cả hai để nạp như trên máy
+ENV = dict({k: v for k, v in os.environ.items() if not k.startswith("COLAB_")}, PYTHONIOENCODING="utf-8", HF_HOME="/tmp/hf",
+           UV_PYTHON="3.11", UV_PYTHON_DOWNLOADS="automatic", UV_CACHE_DIR="/tmp/uv-cache", CUDA_VISIBLE_DEVICES="0",
+           PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1", UNSLOTH_IS_KAGGLE="0")
 OFFLINE = dict(ENV, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
 info = dict(CFG)
 
