@@ -431,12 +431,12 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 
 - [x] Fine-tune ASR trên audio train (cả audio lượt cuối lẫn audio lịch sử) (A) — xong 30/10 ở PR #2: PhoWhisper-medium + LoRA 2 epoch trên train\_ids, WER val lượt cuối 12,0% (bản gốc 28,7%)
 - [x] Chuẩn hóa số, tiền, giờ trong transcript (*“năm trăm nghìn”*, *“5 rưỡi”*) (A) — xong ở PR #2 (LIFEMATE\_ASR\_NORMALIZE=1) nhưng để tắt: mô hình LoRA đã tự viết chữ số như câu gốc, bật lên làm WER tăng từ 13,2% lên 14,4%
-- [ ] Nén schema tool để prompt lớn nhất còn dưới \~12K token (B)
-- [ ] Chuyển 1.545 quỹ đạo train thành dữ liệu SFT nhiều lượt có tool result (B)
-- [ ] LoRA SFT trên Kaggle/Colab; so điểm validation trước/sau (B)
+- [ ] Nén schema tool để prompt lớn nhất còn dưới \~12K token (B) — 31/10: làm chung với SFT v1 (đổi phần dựng prompt là phải train lại), giữ nguyên mô tả tool và tham số
+- [x] Chuyển 1.545 quỹ đạo train thành dữ liệu SFT nhiều lượt có tool result (B) — xong 30/10 ở PR #6 (training/agent/build\_sft.py): 1.245 mẫu train\_ids, bỏ schema 4 app giữ riêng
+- [x] LoRA SFT trên Kaggle/Colab; so điểm validation trước/sau (B) — xong 30/10 ở PR #6, SFT v0 (QLoRA r16, 2 epoch): transcript đúng 24,58 → 54,18 (25 s) / 63,38 (75 s); cả pipeline 20,83 → 50,76 (75 s); nộp lần 2 ngày 31/10 được 47,06 public (G1: 23,67); mô hình ở HF zac2026-lifemate/agent-qwen3-4b-sft-v0
 - [ ] Sinh dữ liệu tổng hợp cho app chưa thấy bằng LLM lớn (chỉ dùng lúc phát triển) (B, A hỗ trợ)
 - [ ] Phân tích lỗi mỗi tối, cập nhật bảng điểm (cả đội)
-- [ ] Đo thời gian/mẫu trên Kaggle T4 (chậm hơn máy chấm A30 khoảng 2–3 lần, nên đạt trên T4 là an toàn; riêng prefill prompt dài trên T4 chậm hơn nhiều hơn thế vì không có FlashAttention); mẫu chậm nhất phải dưới 20 giây (C) — 28/10: đã đo bằng `scripts/kaggle_t4.py`, số đo ở mục 7
+- [ ] Đo thời gian/mẫu trên Kaggle T4 (chậm hơn máy chấm A30 khoảng 2–3 lần, nên đạt trên T4 là an toàn; riêng prefill prompt dài trên T4 chậm hơn nhiều hơn thế vì không có FlashAttention); mẫu chậm nhất phải dưới 20 giây (C) — 28/10: đã đo bằng `scripts/kaggle_t4.py`, số đo ở mục 7; 31/10: SFT v0 ở giới hạn 25 s mất 9,2 điểm so với 75 s (54,18 và 63,38) vì gọi tool nhiều lượt hơn, cần đo lại trên GPU Ampere
 - [x] Thêm bước `env.validate` trước mỗi lời gọi, sửa một lần rồi bỏ nếu vẫn lỗi — mục 14.1 (B) — xong 29/10 ở PR #3
 - [ ] Thử từng luật chặn lời gọi trước khi gửi vào ToolEnv (dừng ngay sau ask\_missing\_info, không đọc lại điều lịch sử đã có, bỏ lệnh đọc trùng) trên validation — mục 14.2 (B viết, C đo)
 - [x] Sắp xếp mẫu sai theo số điểm bị mất, ưu tiên lỗi lệnh ghi — mục 14.3 (C)
