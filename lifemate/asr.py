@@ -3,8 +3,13 @@
 Hợp đồng giao cho người khác (mục 6 của Hồ sơ chiến lược): transcribe(paths) -> list[str], cùng thứ tự với paths.
 - Mô hình mặc định vinai/PhoWhisper-medium (BSD-3-Clause) qua Transformers, fp16 trên GPU. Đổi mô hình bằng biến môi
   trường LIFEMATE_ASR_MODEL: tên trên Hugging Face (đã có trong cache) hoặc thư mục cục bộ (vd. thư mục mô hình trong Docker).
-  LIFEMATE_ASR_DTYPE=float32 cho GPU không có tensor core (GTX 16xx); LIFEMATE_ASR_BATCH đặt số file mỗi lô.
+  LIFEMATE_ASR_DTYPE=float32 cho GPU không có tensor core (GTX 16xx); LIFEMATE_ASR_BATCH đặt số file mỗi lô;
+  LIFEMATE_ASR_NORMALIZE=1 đổi số đọc bằng chữ sang chữ số (normalize_numbers).
+  Thư mục CTranslate2 (có model.bin, chuyển bằng ct2-transformers-converter) chạy qua faster-whisper; kiểu số đặt bằng
+  LIFEMATE_ASR_CT2_COMPUTE (mặc định int8_float16). Mô hình Qwen3-ASR (model_type qwen3_asr, vd. Qwen/Qwen3-ASR-0.6B-hf)
+  chạy qua Transformers, ép tiếng Việt.
 - Luật 10: greedy (num_beams=1, do_sample=False) với một giá trị temperature=0.0, không dùng dãy fallback; cố định seed.
+  faster-whisper mặc định beam 5 kèm dãy temperature dự phòng nên phải truyền beam_size=1, temperature=0.0 và tắt các ngưỡng.
 - Luật 5: chỉ đọc mô hình từ cache/thư mục cục bộ (local_files_only), không gọi Internet.
 - Chỉ nhận đường dẫn audio; không đọc audio_text, label hay bất kỳ file nào trong <split>_environment/ (luật 1, 4).
 """
@@ -13,7 +18,7 @@ import os
 import numpy as np
 import soundfile as sf
 import torch
-from transformers import WhisperForConditionalGeneration, WhisperProcessor, set_seed
+from transformers import AutoConfig, WhisperForConditionalGeneration, WhisperProcessor, set_seed
 
 MODEL = os.environ.get("LIFEMATE_ASR_MODEL", "vinai/PhoWhisper-medium")
 BATCH_SIZE = int(os.environ.get("LIFEMATE_ASR_BATCH", "16"))
@@ -22,20 +27,46 @@ DTYPE = os.environ.get("LIFEMATE_ASR_DTYPE", "float16")
 SEED = 2026
 SAMPLING_RATE = 16_000
 MAX_SHORTFORM = 30 * SAMPLING_RATE  # Whisper nghe một lần tối đa 30 giây; dài hơn thì chạy long-form
+# Đổi số đọc bằng chữ sang chữ số theo kiểu câu gốc của train ("500 nghìn", "8 giờ kém 15", "26 độ"); xem normalize_numbers
+NORMALIZE = os.environ.get("LIFEMATE_ASR_NORMALIZE", "0") == "1"
+CT2 = os.path.isfile(os.path.join(MODEL, "model.bin"))  # thư mục CTranslate2; mô hình Transformers dùng *.safetensors / pytorch_model.bin
+CT2_COMPUTE = os.environ.get("LIFEMATE_ASR_CT2_COMPUTE", "int8_float16")
+
+_DIGIT = {"không": 0, "một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "lăm": 5,
+          "sáu": 6, "bảy": 7, "tám": 8, "chín": 9}
+_AFTER_DIGIT_ONLY = {"mốt", "tư", "lăm"}  # chỉ là số khi đứng sau chữ số khác: "hai mươi mốt", "chín lăm"
+_STRUCT = {"mười", "mươi", "trăm", "lẻ", "linh"}
+_SCALE = {"nghìn", "ngàn", "triệu", "tỷ", "tỉ"}
+_UNIT = {"giờ", "phút", "giây", "độ", "rưỡi", "rưởi"}
+_PUNCT = ".,!?;:…\"'()"
 
 _model = None
 _processor = None
+_qwen3 = False  # mô hình nạp vào là Qwen3-ASR (biết sau khi đọc config.json)
 
 
 def _load():
     """Nạp mô hình một lần cho cả lượt chạy."""
-    global _model, _processor
+    global _model, _processor, _qwen3
     if _model is None:
         set_seed(SEED)
         device = "cuda" if torch.cuda.is_available() else "cpu"
+        if CT2:
+            from faster_whisper import WhisperModel
+
+            _model = WhisperModel(MODEL, device=device, compute_type=CT2_COMPUTE if device == "cuda" else "int8",
+                                  local_files_only=True)
+            return _model, None
         dtype = getattr(torch, DTYPE) if device == "cuda" else torch.float32
-        _processor = WhisperProcessor.from_pretrained(MODEL, local_files_only=True)
-        _model = WhisperForConditionalGeneration.from_pretrained(MODEL, dtype=dtype, local_files_only=True)
+        _qwen3 = AutoConfig.from_pretrained(MODEL, local_files_only=True).model_type == "qwen3_asr"
+        if _qwen3:
+            from transformers import AutoModelForMultimodalLM, AutoProcessor
+
+            _processor = AutoProcessor.from_pretrained(MODEL, local_files_only=True)
+            _model = AutoModelForMultimodalLM.from_pretrained(MODEL, dtype=dtype, local_files_only=True)
+        else:
+            _processor = WhisperProcessor.from_pretrained(MODEL, local_files_only=True)
+            _model = WhisperForConditionalGeneration.from_pretrained(MODEL, dtype=dtype, local_files_only=True)
         _model.to(device).eval()
     return _model, _processor
 
@@ -72,11 +103,141 @@ def _generate(model, processor, audios: list[np.ndarray], long_form: bool) -> li
     return [text.strip() for text in processor.batch_decode(ids, skip_special_tokens=True)]
 
 
+@torch.inference_mode()
+def _generate_qwen3(model, processor, audios: list[np.ndarray]) -> list[str]:
+    # Ép tiếng Việt (prefill "language Vietnamese<asr_text>"); processor pad bên trái, tự xử lý audio dài hơn 30 giây.
+    # Greedy (luật 10): do_sample=False, num_beams=1
+    inputs = processor.apply_transcription_request(audio=audios, language=["vi"] * len(audios))
+    inputs = inputs.to(model.device, model.dtype)
+    ids = model.generate(**inputs, do_sample=False, num_beams=1)
+    texts = processor.decode(ids[:, inputs["input_ids"].shape[1]:], return_format="transcription_only")
+    return [t.strip() for t in texts]
+
+
+def _generate_ct2(model, audio: np.ndarray) -> str:
+    # Greedy một lượt: beam 1, một giá trị temperature, tắt các ngưỡng kích hoạt dãy dự phòng (luật 10);
+    # không VAD, không nối ngữ cảnh đoạn trước; audio dài hơn 30 giây faster-whisper tự chia đoạn
+    segments, _ = model.transcribe(
+        audio,
+        language="vi",
+        task="transcribe",
+        beam_size=1,
+        best_of=1,
+        temperature=0.0,
+        compression_ratio_threshold=None,
+        log_prob_threshold=None,
+        no_speech_threshold=None,
+        condition_on_previous_text=False,
+        without_timestamps=True,
+        vad_filter=False,
+    )
+    return "".join(s.text for s in segments).strip()
+
+
+def _under_1000(ws: list[str]) -> int | None:
+    """Giá trị một cụm số dưới 1000 ("hai trăm lẻ năm", "bốn mươi lăm", nói tắt "chín lăm"); None nếu không chắc."""
+    d = [_DIGIT.get(w) for w in ws]
+    n, i = 0, 0
+    if len(ws) >= 2 and ws[1] == "trăm" and d[0] is not None and ws[0] not in _AFTER_DIGIT_ONLY:
+        n, i = 100 * d[0], 2
+    rest, rd = ws[i:], d[i:]
+    if not rest:
+        return n if i else None
+    if rest[0] in ("lẻ", "linh"):
+        return n + rd[1] if i and len(rest) == 2 and rd[1] else None
+    if rest[0] == "mười":
+        if len(rest) == 1:
+            return n + 10
+        return n + 10 + rd[1] if len(rest) == 2 and rd[1] is not None else None
+    if len(rest) >= 2 and rest[1] == "mươi" and rd[0] is not None and rd[0] > 1 and rest[0] not in _AFTER_DIGIT_ONLY:
+        if len(rest) == 2:
+            return n + 10 * rd[0]
+        return n + 10 * rd[0] + rd[2] if len(rest) == 3 and rd[2] is not None else None
+    if i or rest[0] in _AFTER_DIGIT_ONLY or rd[0] is None:  # "hai trăm năm" (205 hay 250?) để nguyên
+        return None
+    if len(rest) == 1:
+        return rd[0]
+    if len(rest) == 2 and rd[0] and rd[1] is not None:  # nói tắt: "chín lăm" = 95, "hai sáu độ" = 26
+        return 10 * rd[0] + rd[1]
+    return None
+
+
+def _wrap(toks: list[str], a: int, b: int, s: str) -> str:
+    """Thay toks[a:b] bằng s, giữ dấu câu dính ở đầu và cuối cụm."""
+    first, last = toks[a], toks[b - 1]
+    return first[: len(first) - len(first.lstrip(_PUNCT))] + s + last[len(last.rstrip(_PUNCT)):]
+
+
+def _segment(toks: list[str], cores: list[str], a: int, b: int) -> list[str]:
+    out = []
+    while a < b and (cores[a] in _AFTER_DIGIT_ONLY or cores[a] in ("lẻ", "linh", "mươi")):
+        out.append(toks[a])  # "thứ tư", "ngày mốt", "tiền lẻ": không mở đầu một số
+        a += 1
+    if a == b:
+        return out
+    seg = cores[a:b]
+    value = _under_1000(seg)
+    open_end = b < len(toks) and toks[b - 1].rstrip(_PUNCT) == toks[b - 1]
+    f = cores[b] if open_end else ""
+    f2 = cores[b + 1] if open_end and b + 1 < len(toks) else ""
+    percent = f == "phần" and f2 == "trăm"
+    if any(w in _STRUCT for w in seg):
+        convert = not (seg[-1] == "trăm" and f in ("rưỡi", "rưởi"))  # "một trăm rưỡi" để nguyên
+    elif len(seg) == 2:  # "hai ba ngày" là khoảng 2–3 ngày, chỉ đổi khi chắc là một số
+        convert = seg[1] in _AFTER_DIGIT_ONLY or f == "độ" or percent
+    else:
+        convert = f in _SCALE or f in _UNIT or percent
+    if value is None or not convert:
+        return out + toks[a:b]
+    return out + [_wrap(toks, a, b, str(value))]
+
+
+def normalize_numbers(text: str) -> str:
+    """Đổi số đọc bằng chữ sang chữ số, giữ nguyên đơn vị như câu gốc của train hay viết:
+    "năm trăm nghìn" -> "500 nghìn", "hai triệu năm trăm nghìn" -> "2 triệu 500 nghìn",
+    "tám giờ kém mười lăm" -> "8 giờ kém 15", "bốn lăm phút" -> "45 phút", "sáu rưỡi" -> "6 rưỡi".
+    Chỉ đổi khi chắc là số: cụm có mười/mươi/trăm/lẻ, số nói tắt có mốt/tư/lăm, hoặc một chữ số đứng trước
+    nghìn/triệu/tỷ, giờ/phút/giây/độ/rưỡi, phần trăm. "ba" (bố), "năm nay", "một chút", "thứ tư" giữ nguyên.
+    Dãy từ 7 chữ số trở lên (số điện thoại đọc từng số) ghép thành một số. Luật viết tay, không học từ dữ liệu test."""
+    toks = text.split()
+    cores = [t.strip(_PUNCT).lower() for t in toks]
+    is_num = [c in _DIGIT or c in _STRUCT for c in cores]
+    out, i = [], 0
+    while i < len(toks):
+        if not is_num[i]:
+            out.append(toks[i])
+            i += 1
+            continue
+        j = i + 1  # cụm từ số liên tiếp, dừng sau từ có dấu câu
+        while j < len(toks) and is_num[j] and toks[j - 1].rstrip(_PUNCT) == toks[j - 1]:
+            j += 1
+        if j - i >= 7 and all(cores[k] in _DIGIT for k in range(i, j)):
+            out.append(_wrap(toks, i, j, "".join(str(_DIGIT[cores[k]]) for k in range(i, j))))
+        else:
+            k = i
+            for m in range(i, j + 1):  # "không" là phủ định nên tách cụm tại đó và giữ nguyên
+                if m == j or cores[m] == "không":
+                    out += _segment(toks, cores, k, m)
+                    if m < j:
+                        out.append(toks[m])
+                    k = m + 1
+        i = j
+    return " ".join(out)
+
+
 def transcribe(paths: list[str]) -> list[str]:
     if not paths:
         return []
     model, processor = _load()
     audios = [_read(p) for p in paths]
+    if CT2 or _qwen3:
+        if CT2:
+            texts = [_generate_ct2(model, a) for a in audios]
+        else:
+            texts = []
+            for start in range(0, len(audios), BATCH_SIZE):
+                texts += _generate_qwen3(model, processor, audios[start:start + BATCH_SIZE])
+        return [normalize_numbers(t) for t in texts] if NORMALIZE else texts
     texts = [""] * len(paths)
     for long_form in (False, True):
         group = [i for i, a in enumerate(audios) if (len(a) > MAX_SHORTFORM) == long_form]
@@ -84,4 +245,4 @@ def transcribe(paths: list[str]) -> list[str]:
             batch = group[start:start + BATCH_SIZE]
             for i, text in zip(batch, _generate(model, processor, [audios[i] for i in batch], long_form)):
                 texts[i] = text
-    return texts
+    return [normalize_numbers(t) for t in texts] if NORMALIZE else texts
