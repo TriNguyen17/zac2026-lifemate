@@ -2,6 +2,45 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 31/10/2026 (rạng sáng) — SFT v0 vào pipeline, nộp lần 2: 47,06 public
+
+### Số đo trên Kaggle T4 (300 mẫu val)
+
+| Cấu hình | Giới hạn | Điểm (seen / unseen) | Giây/mẫu TB / chậm nhất | Vượt 30 giây |
+|---|---|---|---|---|
+| Agent nhánh prefill, hệ số an toàn 1,05 (PR #5), transcript đúng | 25 s | 24,58 (21,03 / 29,99) | 14,5 / 23,8 | 0 |
+| SFT v0 + agent hệ số 1,05, transcript đúng | 25 s | 54,18 (56,05 / 51,33) | 13,0 / 23,7 | 0 |
+| SFT v0 + agent hệ số 1,05, transcript đúng | 75 s | 63,38 (69,08 / 54,71) | 15,1 / 45,3 | (đo chất lượng) |
+| ASR 2 epoch + agent gốc `1ed316a` | 75 s | 20,83 (20,44 / 21,42) | 18,0 / 45,9 | (đo chất lượng) |
+| **Nộp lần 2:** ASR 2 epoch + SFT v0 + agent hệ số 1,05 | 75 s | **50,76 (59,03 / 38,18)** | 17,7 / 49,9 | (đo chất lượng) |
+
+**Đã nộp lần 2 lúc 2:57 ngày 31/10: 47,06 điểm public** (G1: 23,67). File nộp chạy trên Kaggle T4 với `--time-limit 75` (634 dòng, 0 lỗi, `--validate` sạch), commit `fd09950`, code suy luận giống hệt `main` (`57f22ba`). Mô hình SFT v0: repo HF private `zac2026-lifemate/agent-qwen3-4b-sft-v0` (`merged/` để chạy, `adapter/` để train tiếp, `logs/`), Kaggle Dataset `phonlm/zac2026-agent-qwen3-4b-sft-v0`. Số chi tiết trong `analysis/runs.csv`.
+
+### Repo
+
+- PR #5 (agent tính thời gian prefill, hệ số an toàn 1,05) và PR #6 (code SFT trong `training/agent/`) đã merge vào `main` (`f14daac`, `57f22ba`). PR #6 đóng tay vì nhánh đích là `phong/prefill-budget`.
+- Nhánh mới tách từ `main` mới. Prompt của SFT v0 dựng bằng `lifemate/agent.py` (khác `main` chỉ ở `SPEED_SAFETY`), nên mọi thay đổi phần dựng prompt trong `agent.py` đều phải train lại mô hình.
+
+### Rút ra
+
+1. **SFT là đòn bẩy lớn nhất:** cả pipeline tăng từ 20,83 lên 50,76 trên val, public từ 23,67 lên 47,06.
+2. **ASR làm mất 12,6 điểm** (transcript đúng 63,38, qua ASR còn 50,76); riêng nhóm app chưa thấy mất 16,5, app đã thấy mất 10,1. Đây là phần mất lớn nhất hiện nay.
+3. **T4 chậm làm SFT v0 mất 9,2 điểm** (54,18 ở 25 s so với 63,38 ở 75 s; agent gốc chỉ mất 2,3) vì mô hình SFT gọi tool nhiều lượt hơn, và prefill prompt dài trên T4 rất chậm (không có FlashAttention, Hồ sơ mục 7). A30 có FlashAttention nên nhiều khả năng lấy lại phần lớn, nhưng chưa đo. Kế hoạch đã có việc thuê GPU 24 GB để chạy thử Docker (Hồ sơ mục 9, giai đoạn 3); đề xuất làm sớm, khoảng 4–5/11, sau buổi Zoom 3/11 với BTC.
+4. **App chưa thấy là điểm yếu:** unseen của val 38,18 so với seen 59,03. Public test có 11 app không có trong train (Hồ sơ mục 3) và điểm public (47,06) thấp hơn val (50,76), ngược với G1; khớp với điểm yếu này. Vẫn chọn thay đổi theo điểm unseen của val, không theo public. Không đưa schema, tên tool hay dữ liệu gì của 11 app public test vào dữ liệu train (luật 4).
+
+### Ưu tiên tới G2 (6/11)
+
+- **Phong (SFT v1):** trên T4 mỗi lần train khoảng 7,5 giờ cộng 1 giờ đo, nên trước 6/11 chỉ train được 1 lần, cùng lắm 2; v0 giữ làm dự phòng.
+  1. Phân tích lỗi SFT v0 trên bộ transcript đúng 75 s (không lẫn mẫu bị cắt vì hết giờ): sai tham số, chọn sai tool hay thiếu lời gọi; tách seen/unseen.
+  2. Thành phần v1 (chốt sau bước 1): function masking (Hồ sơ mục 11, áp cho một phần mẫu, vẫn bỏ 4 app giữ riêng); nén schema kiểu an toàn, giữ nguyên mô tả tool và tham số; transcript có lỗi ASR thật (bản chia đôi của Huy, hoặc PhoWhisper gốc trộn một phần với transcript đúng). Thêm app giả lập (Hồ sơ mục 9) nếu kịp.
+  3. Chưa train v1 khi chưa chốt thành phần; xem quota GPU Kaggle trước khi train. Sau v1 thì khóa phần dựng prompt trong `agent.py`.
+  4. Chọn v1 thay v0 khi điểm cả pipeline trên val ở 75 s cao hơn, nhất là phần unseen, và trên T4 ở 25 s mẫu chậm nhất vẫn dưới 30 s.
+- **Huy (ASR):**
+  1. ASR giờ là chỗ lấy lại được nhiều điểm nhất. Bản ASR mới (vd. thêm audio TTS) chốt bằng điểm cả pipeline với SFT v0 ở 75 s, không chỉ WER: đưa `merged/` lên HF hoặc Kaggle Dataset rồi báo Trí, Trí chạy đo.
+  2. Đề xuất cho SFT v1: transcript "chia đôi" cho `train_ids`: train LoRA ASR trên một nửa, nhận dạng nửa còn lại và ngược lại, xuất file `{id, transcript}` cho Phong. ASR hiện tại đã học trên chính `train_ids` nên chép lại train gần như không sai, không dùng được cho việc này. Chỉ `train_ids`, không dùng val hay public test. Báo Trí và Phong nếu không kịp.
+  3. Phân tích lỗi ASR riêng trên nhóm unseen (tên riêng, từ riêng của app chưa thấy).
+- **Trí:** đưa ASR 2 epoch + SFT v0 vào image Docker (khung đã chạy được từ 27/10) để kịp chạy thử trên GPU thuê; hỏi BTC ở buổi Zoom 3/11 (driver/CUDA, cách đo 30 giây); rà và đo mọi PR.
+
 ## 30/10/2026 (rạng sáng) — phân tích lỗi agent, bảng xếp hạng public, ưu tiên giai đoạn 2
 
 ### Số đo trên Kaggle T4 (300 mẫu val)
