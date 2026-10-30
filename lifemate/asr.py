@@ -39,6 +39,9 @@ _STRUCT = {"mười", "mươi", "trăm", "lẻ", "linh"}
 _SCALE = {"nghìn", "ngàn", "triệu", "tỷ", "tỉ"}
 _UNIT = {"giờ", "phút", "giây", "độ", "rưỡi", "rưởi"}
 _PUNCT = ".,!?;:…\"'()"
+# Gợi ý từ vựng (Hồ sơ mục 14.4): Whisper nhận đoạn gợi ý tối đa nửa ngữ cảnh decoder (224 token)
+VOCAB_MAX_TOKENS = 200
+_VOCAB_KEYS = {"name", "from_name", "members", "location", "artist", "title", "provider", "to", "from"}
 
 _model = None
 _processor = None
@@ -81,7 +84,7 @@ def _read(path: str) -> np.ndarray:
 
 
 @torch.inference_mode()
-def _generate(model, processor, audios: list[np.ndarray], long_form: bool) -> list[str]:
+def _generate(model, processor, audios: list[np.ndarray], long_form: bool, prompt_ids=None) -> list[str]:
     # long-form: không cắt ở 30 giây, pad theo đoạn dài nhất và để Whisper đi theo timestamp
     pad = {"truncation": False, "padding": "longest"} if long_form else {}
     inputs = processor.feature_extractor(
@@ -99,8 +102,38 @@ def _generate(model, processor, audios: list[np.ndarray], long_form: bool) -> li
             do_sample=False,
             temperature=0.0,
             return_timestamps=long_form,
+            prompt_ids=prompt_ids,
         )
+    # skip_special_tokens cũng bỏ phần gợi ý (<|startofprev|> ...) ở đầu chuỗi sinh ra
     return [text.strip() for text in processor.batch_decode(ids, skip_special_tokens=True)]
+
+
+def _collect(obj, out: list, key: str = "") -> None:
+    """Chuỗi nằm dưới các khóa tên người / địa điểm / tiêu đề trong tool_results (kể cả danh sách như members),
+    theo thứ tự gặp; bỏ email và chuỗi phần lớn là chữ số (số điện thoại, mã)."""
+    if isinstance(obj, dict):
+        for k, value in obj.items():
+            _collect(value, out, k)
+    elif isinstance(obj, list):
+        for value in obj:
+            _collect(value, out, key)
+    elif isinstance(obj, str) and key in _VOCAB_KEYS and "@" not in obj and sum(c.isdigit() for c in obj) * 2 < len(obj):
+        out.append(obj)
+
+
+def build_vocab(context: dict, history: list[dict], catalog: dict | None = None) -> list[str]:
+    """Từ gợi ý cho ASR, chỉ lấy từ input của mẫu (không đọc <split>_environment/, luật 1): tên người dùng; tên người,
+    địa điểm, tiêu đề trong tool_results của lịch sử (lượt gần nhất trước); địa chỉ và thành phố trong hồ sơ; tên app
+    đã cài (name_vi trong catalog của split) nếu truyền catalog. Thứ tự là độ ưu tiên khi phải cắt cho vừa VOCAB_MAX_TOKENS."""
+    profile = context.get("user_profile") or {}
+    out = [profile.get("name")]
+    for turn in reversed(history):
+        _collect(turn.get("tool_results"), out)
+    out += [profile.get(k) for k in ("home_address", "work_address", "city")]
+    if catalog:
+        names = {a["id"]: a.get("name_vi") for a in catalog.get("apps", [])}
+        out += [names.get(app) for app in context.get("installed_apps") or {}]
+    return list(dict.fromkeys(s.strip() for s in out if isinstance(s, str) and s.strip()))
 
 
 @torch.inference_mode()
@@ -225,11 +258,17 @@ def normalize_numbers(text: str) -> str:
     return " ".join(out)
 
 
-def transcribe(paths: list[str]) -> list[str]:
+def transcribe(paths: list[str], vocab: list[str] | None = None) -> list[str]:
+    """vocab: từ gợi ý (vd. build_vocab(context, history, catalog)) đưa vào Whisper qua prompt_ids, cắt còn
+    VOCAB_MAX_TOKENS token. Không truyền thì chạy như cũ. Hiện chỉ dùng cho Whisper qua Transformers."""
     if not paths:
         return []
     model, processor = _load()
     audios = [_read(p) for p in paths]
+    prompt_ids = None
+    if vocab and not (CT2 or _qwen3):
+        prompt_ids = processor.get_prompt_ids(", ".join(vocab), return_tensors="pt")[: 1 + VOCAB_MAX_TOKENS]
+        prompt_ids = prompt_ids.to(model.device)
     if CT2 or _qwen3:
         if CT2:
             texts = [_generate_ct2(model, a) for a in audios]
@@ -243,6 +282,6 @@ def transcribe(paths: list[str]) -> list[str]:
         group = [i for i, a in enumerate(audios) if (len(a) > MAX_SHORTFORM) == long_form]
         for start in range(0, len(group), BATCH_SIZE):
             batch = group[start:start + BATCH_SIZE]
-            for i, text in zip(batch, _generate(model, processor, [audios[i] for i in batch], long_form)):
+            for i, text in zip(batch, _generate(model, processor, [audios[i] for i in batch], long_form, prompt_ids)):
                 texts[i] = text
     return [normalize_numbers(t) for t in texts] if NORMALIZE else texts
