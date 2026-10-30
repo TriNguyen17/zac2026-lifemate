@@ -234,8 +234,13 @@ try:
         info["merge_s"] = run([PY, "/tmp/merge.py", CFG["model"], adapter, f"{FT}/merged"], env=OFFLINE, cwd=SRC)
         shutil.copytree(adapter, f"{OUT}/ft/adapter", dirs_exist_ok=True)
     else:
-        info["train_s"] = run([PY, "training/asr/finetune_asr.py", "--root", data, "--out", FT, "--model", CFG["model"], *CFG["train_args"]],
-                              log=f"{OUT}/train.log", env=OFFLINE, cwd=SRC)
+        extra = []
+        if CFG["synth_from"]:  # audio TTS trong output của kernel --tts-texts (gắn qua kernel_sources)
+            manifest = glob.glob("/kaggle/input/**/synth/manifest.jsonl", recursive=True)[0]
+            info["synth_manifest"] = manifest
+            extra = ["--extra-manifest", manifest]
+        info["train_s"] = run([PY, "training/asr/finetune_asr.py", "--root", data, "--out", FT, "--model", CFG["model"],
+                               *extra, *CFG["train_args"]], log=f"{OUT}/train.log", env=OFFLINE, cwd=SRC)
         for name in ["summary.json", "train_log.jsonl"]:
             shutil.copy(f"{FT}/{name}", f"{OUT}/ft/{name}")
         shutil.copytree(f"{FT}/adapter", f"{OUT}/ft/adapter", dirs_exist_ok=True)
@@ -292,7 +297,7 @@ def build(args, user: str, kernel_dir: Path) -> str:
     cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
            "eval_base": args.eval_base, "probe": args.probe, "save_merged": args.save_merged,
            "adapter_from": args.adapter_from, "ct2": args.ct2, "eval_only": args.eval_only,
-           "model_dataset": args.model_dataset, "tts": bool(args.tts_texts), "tts_batch": args.tts_batch, "tts_qa": args.tts_qa, "eval_variants": [v.strip() for v in args.eval_variants.split("|")] if args.eval_variants else []}
+           "model_dataset": args.model_dataset, "tts": bool(args.tts_texts), "synth_from": args.synth_from, "tts_batch": args.tts_batch, "tts_qa": args.tts_qa, "eval_variants": [v.strip() for v in args.eval_variants.split("|")] if args.eval_variants else []}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     texts = b""
     if args.tts_texts:  # câu sinh từ train_ids (training/asr/synth_text.py), nằm trong outputs/ nên không qua git
@@ -303,7 +308,7 @@ def build(args, user: str, kernel_dir: Path) -> str:
     meta = {"id": f"{user}/{args.slug}", "title": args.slug, "code_file": "run.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_tpu": False, "enable_internet": True,
             "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset] + ([args.model_dataset] if args.model_dataset else []), "competition_sources": [],
-            "kernel_sources": [f"{user}/{args.adapter_from}"] if args.adapter_from else [], "model_sources": []}
+            "kernel_sources": [f"{user}/{k}" for k in (args.adapter_from, args.synth_from) if k], "model_sources": []}
     assert meta["is_private"]  # luật 8
     (kernel_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     return commit
@@ -324,6 +329,7 @@ def main():
     ap.add_argument("--eval-variants", help='với --eval-only: các bộ tham số cho eval_asr.py, cách nhau bằng "|", vd. "|--vocab"')
     ap.add_argument("--adapter-from", help="không fine-tune: gộp adapter LoRA trong output của kernel này (vd. lifemate-asr-ft-large)")
     ap.add_argument("--ct2", help="chuyển bản đã gộp sang CTranslate2 rồi đo qua faster-whisper, vd. int8_float16")
+    ap.add_argument("--synth-from", help="fine-tune có thêm audio TTS trong output của kernel này (vd. lifemate-asr-tts)")
     ap.add_argument("--tts-texts", help="sinh audio TTS cho các câu này (outputs/synth/texts.jsonl) thay vì fine-tune")
     ap.add_argument("--tts-limit", type=int, default=0, help="chỉ lấy N câu đầu (chạy thử)")
     ap.add_argument("--tts-batch", type=int, default=32)
