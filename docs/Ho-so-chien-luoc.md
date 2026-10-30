@@ -429,8 +429,8 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 
 ### Giai đoạn 2 — Cải thiện (31/10–6/11)
 
-- [ ] Fine-tune ASR trên audio train (cả audio lượt cuối lẫn audio lịch sử) (A)
-- [ ] Chuẩn hóa số, tiền, giờ trong transcript (*“năm trăm nghìn”*, *“5 rưỡi”*) (A)
+- [x] Fine-tune ASR trên audio train (cả audio lượt cuối lẫn audio lịch sử) (A) — xong 30/10 ở PR #2: PhoWhisper-medium + LoRA 2 epoch trên train\_ids, WER val lượt cuối 12,0% (bản gốc 28,7%)
+- [x] Chuẩn hóa số, tiền, giờ trong transcript (*“năm trăm nghìn”*, *“5 rưỡi”*) (A) — xong ở PR #2 (LIFEMATE\_ASR\_NORMALIZE=1) nhưng để tắt: mô hình LoRA đã tự viết chữ số như câu gốc, bật lên làm WER tăng từ 13,2% lên 14,4%
 - [ ] Nén schema tool để prompt lớn nhất còn dưới \~12K token (B)
 - [ ] Chuyển 1.545 quỹ đạo train thành dữ liệu SFT nhiều lượt có tool result (B)
 - [ ] LoRA SFT trên Kaggle/Colab; so điểm validation trước/sau (B)
