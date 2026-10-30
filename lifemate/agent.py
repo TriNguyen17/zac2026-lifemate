@@ -13,11 +13,14 @@ Bản zero-shot: Qwen3-4B-Instruct-2507, định dạng <tool_call> gốc của 
 vLLM nếu cài được (Docker, Kaggle), không thì Transformers (môi trường agent; LIFEMATE_LLM_4BIT=1 để debug trên GPU 8 GB).
 Vòng lặp: LLM đề xuất lời gọi → env.validate (sai thì cho sửa một lần) → luật chặn → env.call → đưa kết quả lại cho LLM.
 Các cờ BLOCK_* bật/tắt từng luật chặn (mục 14.2) để đo trên validation.
+Giờ cho mỗi lượt sinh: warmup() đo tốc độ prefill và sinh trên GPU đang chạy; trước mỗi lượt, ước thời gian prefill phần
+prompt chưa có trong prefix cache rồi chỉ cho sinh số token kịp xong trước hạn chót (bước đầu nén lịch sử nếu cần).
 """
 import json
 import os
 import random
 import re
+import sys
 import time
 import unicodedata
 from datetime import datetime, timedelta
@@ -27,7 +30,12 @@ SEED = 2026
 MAX_MODEL_LEN = 16384           # luật 10
 MAX_NEW_TOKENS = 384            # một lượt sinh: vài <tool_call> hoặc chữ "XONG"
 MIN_NEW_TOKENS = 48             # còn ít giờ hơn mức đủ sinh một <tool_call> thì dừng
-DECODE_TPS = 12.0               # token/giây khi sinh trên T4 ở ngữ cảnh 10K (mục 7 Hồ sơ); máy chấm A30 nhanh hơn
+PLAN_NEW_TOKENS = 96            # chọn độ nén lịch sử ở bước đầu sao cho còn giờ sinh khoảng hai lời gọi tool
+TIME_MARGIN = 1.0               # giây chừa trước hạn chót cho mỗi lượt sinh
+SPEED_SAFETY = 1.05             # nhân thời gian ước lượng cho phần sai số của phép đo trong warmup()
+SPEED_POINTS = (2048, 8192)     # warmup() đo prefill và sinh ở hai độ dài ngữ cảnh này trên GPU đang chạy
+DECODE_PROBE = 32               # số token sinh khi đo tốc độ sinh
+CACHE_BLOCK = 16                # vLLM chỉ dùng lại KV của các khối đủ 16 token
 KV_SPARE_TOKENS = 1024          # KV cache = MAX_MODEL_LEN + phần dư, không chiếm theo % GPU để chừa chỗ cho ASR
 GMU_MARGIN_BYTES = 1 << 30      # chừa cho CUDA context của tiến trình vLLM khi tính gpu_memory_utilization
 STEP_RESERVE = 3072             # token chừa cho các bước trong mẫu (lời gọi + kết quả tool)
@@ -147,6 +155,13 @@ class _LLMBackend:
         from transformers import AutoTokenizer
         _set_seed(SEED)
         self.tok = AutoTokenizer.from_pretrained(model)
+        # Mô hình thời gian một lượt sinh, mặc định theo số đo T4 (mục 7 Hồ sơ: prefill 10K token chưa cache 42 giây; sinh
+        # 19 token/giây ở ngữ cảnh ngắn, 12 token/giây ở 10K); warmup() đo lại trên GPU đang chạy.
+        # Prefill u token mới sau p token đã cache: a·u + b·u·(u + 2p) giây. Sinh một token ở ngữ cảnh n: c + d·n giây.
+        self.prefill_a, self.prefill_b = 42.0 / 10000, 0.0
+        self.decode_c, self.decode_d = 1 / 19, (1 / 12 - 1 / 19) / 10000
+        self.last_seq: list[int] = []   # prompt + đầu ra của lượt sinh gần nhất: phần còn trong prefix cache của vLLM
+        self.last_cached = None         # số token vLLM báo đã lấy từ cache ở lượt gần nhất (chỉ để ghi vết)
         backend = os.environ.get("LIFEMATE_LLM_BACKEND", "auto")
         if backend in ("auto", "vllm"):
             try:
@@ -172,7 +187,8 @@ class _LLMBackend:
                                enable_prefix_caching=True, max_num_seqs=1, max_num_batched_tokens=4096,
                                kv_cache_memory_bytes=kv_bytes * (MAX_MODEL_LEN + KV_SPARE_TOKENS),
                                gpu_memory_utilization=min(0.9, (free - GMU_MARGIN_BYTES) / total))
-                self.sampling = lambda n: SamplingParams(temperature=0, max_tokens=n, seed=SEED)
+                self.sampling = lambda n, ignore_eos: SamplingParams(temperature=0, max_tokens=n, seed=SEED,
+                                                                     ignore_eos=ignore_eos)
                 return
         import torch
         from transformers import AutoModelForCausalLM
@@ -187,18 +203,67 @@ class _LLMBackend:
         text = self.tok.apply_chat_template(messages, tools=tools, add_generation_prompt=True, tokenize=False)
         return self.tok(text, add_special_tokens=False)["input_ids"]
 
-    def generate(self, ids: list[int], max_new_tokens: int = MAX_NEW_TOKENS) -> tuple[str, int]:
-        """Trả về (văn bản sinh ra, số token sinh ra)."""
+    def generate(self, ids: list[int], max_new_tokens: int = MAX_NEW_TOKENS, ignore_eos: bool = False) -> tuple[str, int]:
+        """Trả về (văn bản sinh ra, số token sinh ra). ignore_eos chỉ dùng khi đo tốc độ sinh."""
         if self.kind == "vllm":
             from vllm.inputs import TokensPrompt
-            out = self.llm.generate(TokensPrompt(prompt_token_ids=ids), self.sampling(max_new_tokens), use_tqdm=False)
-            return out[0].outputs[0].text, len(out[0].outputs[0].token_ids)
+            out = self.llm.generate(TokensPrompt(prompt_token_ids=ids), self.sampling(max_new_tokens, ignore_eos),
+                                    use_tqdm=False)
+            gen = out[0].outputs[0]
+            self.last_seq = list(ids) + list(gen.token_ids)
+            self.last_cached = getattr(out[0], "num_cached_tokens", None)
+            return gen.text, len(gen.token_ids)
         import torch
         inputs = torch.tensor([ids], device=self.model.device)
         with torch.no_grad():
             out = self.model.generate(input_ids=inputs, attention_mask=torch.ones_like(inputs), do_sample=False,
-                                      max_new_tokens=max_new_tokens, pad_token_id=self.tok.pad_token_id)
+                                      max_new_tokens=max_new_tokens, min_new_tokens=max_new_tokens if ignore_eos else 0,
+                                      pad_token_id=self.tok.pad_token_id)
         return self.tok.decode(out[0, len(ids):], skip_special_tokens=True), out.shape[1] - len(ids)
+
+    def cached_tokens(self, ids: list[int]) -> int:
+        """Số token đầu của ids ước còn trong prefix cache: phần chung với chuỗi vừa chạy, làm tròn xuống theo khối.
+        Ước thấp (vLLM có thể còn giữ khối của các mẫu trước) nên thời gian ước lượng nghiêng về an toàn."""
+        if self.kind != "vllm":
+            return 0
+        n = 0
+        for a, b in zip(ids, self.last_seq):
+            if a != b:
+                break
+            n += 1
+        return min(n, len(ids) - 1) // CACHE_BLOCK * CACHE_BLOCK
+
+    def prefill_seconds(self, ids: list[int]) -> float:
+        p = self.cached_tokens(ids)
+        u = len(ids) - p
+        return SPEED_SAFETY * (self.prefill_a * u + self.prefill_b * u * (u + 2 * p))
+
+    def decode_seconds(self, n_ctx: int) -> float:
+        """Giây để sinh một token ở ngữ cảnh n_ctx token."""
+        return SPEED_SAFETY * (self.decode_c + self.decode_d * n_ctx)
+
+    def measure_speed(self) -> dict:
+        """Đo tốc độ prefill (prompt chưa cache) và tốc độ sinh ở hai độ dài ngữ cảnh trên GPU đang chạy, rồi khớp mô hình
+        thời gian. Gọi sau khi kernel đã biên dịch. Mỗi prompt đo mở đầu khác nhau để không trúng prefix cache."""
+        pre, dec = [], []
+        for n in SPEED_POINTS:
+            text = f"Đo tốc độ {n}. " + " ".join(f"Câu {i}: bật đèn phòng {i}, đặt báo thức {i % 24} giờ." for i in range(n // 8))
+            ids = self.tok(text, add_special_tokens=False)["input_ids"][:n]
+            t0 = time.monotonic()
+            self.generate(ids, 1)
+            t1 = time.monotonic()
+            self.generate(ids, DECODE_PROBE + 1, ignore_eos=True)  # vLLM: prompt đã cache; Transformers: prefill lại
+            t2 = time.monotonic()
+            base = t1 - t0 if self.kind == "hf" else 0.0
+            pre.append((len(ids), t1 - t0))
+            dec.append((len(ids), (t2 - t1 - base) / (DECODE_PROBE + 1)))
+        (n1, s1), (n2, s2) = pre
+        self.prefill_b = max(0.0, (s2 / n2 - s1 / n1) / (n2 - n1))  # s/n = a + b·n
+        self.prefill_a = max(1e-6, s1 / n1 - self.prefill_b * n1)
+        (m1, d1), (m2, d2) = dec
+        self.decode_d = max(0.0, (d2 - d1) / (m2 - m1))
+        self.decode_c = max(1e-4, d1 - self.decode_d * m1)
+        return {"prefill_s": {n: round(s, 2) for n, s in pre}, "decode_tok_s": {n: round(1 / d, 1) for n, d in dec}}
 
 
 def get_llm() -> _LLMBackend:
@@ -217,12 +282,14 @@ def get_llm() -> _LLMBackend:
 
 
 def warmup() -> None:
-    """Nạp LLM và chạy thử prompt ngắn, prompt dài, prompt trúng prefix cache để biên dịch kernel trước vòng lặp."""
+    """Nạp LLM, chạy thử prompt ngắn, prompt dài, prompt trúng prefix cache để biên dịch kernel trước vòng lặp, rồi đo
+    tốc độ prefill và sinh trên GPU đang chạy để run_agent tính giờ cho từng lượt sinh."""
     llm = get_llm()
     filler = "Bật đèn phòng khách, tắt quạt phòng ngủ, đặt báo thức sáu giờ sáng mai. " * 400
     for text in ("Xin chào", filler + "Tắt đèn", filler + "Bật đèn"):
         ids = llm.encode([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": text}], [])
         llm.generate(ids[: MAX_MODEL_LEN - 64], max_new_tokens=16)
+    print(f"[agent] tốc độ đo trong warmup: {llm.measure_speed()}", file=sys.stderr)
 
 
 # ---------- Prompt ----------
@@ -268,8 +335,9 @@ def _user_turn_starts(history: list[dict]) -> list[int]:
     return [i for i, t in enumerate(history) if t.get("role") == "user"]
 
 
-def build_prompt(llm, transcript, context, history, tools) -> tuple[list[dict], list[int]]:
-    """Dựng prompt vừa ngữ cảnh 16K: nén tool_results của lịch sử, rồi bỏ dần các lượt cũ nhất (không cắt schema)."""
+def build_prompt(llm, transcript, context, history, tools, deadline=None) -> tuple[list[dict], list[int]]:
+    """Dựng prompt vừa ngữ cảnh 16K: nén tool_results của lịch sử, rồi bỏ dần các lượt cũ nhất (không cắt schema).
+    Có deadline thì prompt còn phải kịp prefill phần chưa cache và sinh PLAN_NEW_TOKENS token trước hạn chót."""
     budget = MAX_MODEL_LEN - MAX_NEW_TOKENS - STEP_RESERVE
     final = {"role": "user", "content": f"{_context_block(context)}\n\nNgười dùng nói: {nfc(transcript)}"}
     starts = [0] + _user_turn_starts(history)[1:] + [len(history)]
@@ -277,7 +345,8 @@ def build_prompt(llm, transcript, context, history, tools) -> tuple[list[dict], 
         for chars in HISTORY_RESULT_CHARS:
             msgs = [{"role": "system", "content": SYSTEM_PROMPT}, *_history_messages(history[start:], chars), final]
             ids = llm.encode(msgs, tools)
-            if len(ids) <= budget:
+            if len(ids) <= budget and (deadline is None or llm.prefill_seconds(ids) + PLAN_NEW_TOKENS
+                                       * llm.decode_seconds(len(ids)) <= deadline - time.monotonic() - TIME_MARGIN):
                 return msgs, ids
     return msgs, ids
 
@@ -318,7 +387,7 @@ def run_agent(transcript: str, context: dict, history: list[dict], env, deadline
     kinds = {t["name"]: t.get("kind") for t in tool_specs}
     tools = [to_function(t) for t in tool_specs]
     llm = get_llm()
-    messages, ids = build_prompt(llm, transcript, context, history, tools)
+    messages, ids = build_prompt(llm, transcript, context, history, tools, deadline)
     TRACE.clear()
     TRACE.append({"prompt_tokens": len(ids)})
 
@@ -326,20 +395,24 @@ def run_agent(transcript: str, context: dict, history: list[dict], env, deadline
                      for c in t.get("tool_calls") or [] if isinstance(c, dict) and kinds.get(c.get("name")) == "read"}
     done_reads: set[str] = set()
     retried = False
-    gen_time = 0.0
 
     for _ in range(MAX_STEPS):
-        # Không bắt đầu lượt sinh mới nếu lượt trước cho thấy sẽ vượt hạn chót, và chỉ cho sinh số token kịp xong
-        # trước hạn chót theo tốc độ đo được (một lượt sinh dài không ngắt giữa chừng được; luật 9)
-        remaining = deadline - time.monotonic()
-        max_new = min(MAX_NEW_TOKENS, int((remaining - 1.0) * DECODE_TPS))
-        if remaining <= gen_time or max_new < MIN_NEW_TOKENS or len(ids) + max_new > MAX_MODEL_LEN:
+        # Chỉ cho sinh số token kịp xong trước hạn chót: trừ thời gian prefill phần prompt chưa có trong prefix cache,
+        # theo tốc độ warmup() đo trên GPU đang chạy (một lượt sinh không ngắt giữa chừng được; luật 9)
+        remaining = deadline - time.monotonic() - TIME_MARGIN
+        prefill_s = llm.prefill_seconds(ids)
+        max_new = min(MAX_NEW_TOKENS, int((remaining - prefill_s) / llm.decode_seconds(len(ids))))
+        if max_new < MIN_NEW_TOKENS or len(ids) + max_new > MAX_MODEL_LEN:
+            TRACE.append({"stop": "time" if max_new < MIN_NEW_TOKENS else "context", "remaining": round(remaining, 2),
+                          "est_prefill": round(prefill_s, 2)})
             return
+        cached_est = llm.cached_tokens(ids)
         t0 = time.monotonic()
         out, n_out = llm.generate(ids, max_new)
         calls = parse_tool_calls(out)
-        gen_time = time.monotonic() - t0
-        TRACE.append({"out": out, "s": round(gen_time, 2), "n": n_out, "max_new": max_new})
+        TRACE.append({"out": out, "s": round(time.monotonic() - t0, 2), "n": n_out, "max_new": max_new,
+                      "prompt": len(ids), "cached_est": cached_est, "cached": llm.last_cached,
+                      "est_prefill": round(prefill_s, 2)})
         if not calls:  # XONG, hoặc không đọc được lời gọi nào
             return
 
