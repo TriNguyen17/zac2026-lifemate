@@ -6,7 +6,7 @@ Lấy audio_text của lượt cuối và các lượt user trong lịch sử c�
 của val), giữ câu có tên người / địa điểm (từ viết hoa giữa câu đứng sau từ gợi ý như "cho", "nhắn", "anh", "ở", "đến")
 hoặc chữ số làm khuôn, rồi thay bằng tên / địa điểm / số ngẫu nhiên cùng loại. Không dùng mẫu validation hay test (luật 4).
 Mỗi dòng ra: {"id", "text" (nhãn, kiểu viết như câu gốc), "tts_text" (số đọc thành chữ cho TTS), "region", "template"}.
-Câu chia đều 3 miền; bước TTS (training/asr/kaggle_asr.py --tts-texts) chọn giọng có sẵn của VieNeu-TTS-v3-Turbo
+Câu chia theo miền (REGIONS); bước TTS (training/asr/kaggle_asr.py --tts-texts) chọn giọng có sẵn của VieNeu-TTS-v3-Turbo
 (Apache-2.0) thuộc miền đó.
 """
 import argparse
@@ -20,7 +20,10 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "analysis"))
 from eval_asr import number_words  # noqa: E402  đọc số thành chữ, cùng luật với chuẩn hóa (b)
 
-REGIONS = ["Bắc", "Trung", "Nam"]  # chia đều 3 miền; bước TTS chọn giọng có sẵn của VieNeu theo miền
+# Tỉ lệ miền theo số giọng có sẵn của VieNeu (Bắc 15, Nam 8, Trung 2): đủ 3 miền mà không giọng nào chiếm quá ~10% audio
+# tổng hợp (chia đều 3 miền thì mỗi giọng Trung chiếm ~17%, dễ làm mô hình quen một giọng). Bước TTS chọn giọng theo miền,
+# chia đều nam / nữ trong miền.
+REGIONS = {"Bắc": 0.45, "Nam": 0.35, "Trung": 0.20}
 HO = ["Nguyễn", "Trần", "Lê", "Phạm", "Hoàng", "Huỳnh", "Phan", "Vũ", "Võ", "Đặng", "Bùi", "Đỗ", "Hồ", "Ngô", "Dương",
       "Lý", "Đinh", "Trương", "Lâm", "Mai", "Đoàn", "Cao", "Tạ", "Hà", "Châu", "Lương", "Tô", "Triệu", "Kiều", "Quách"]
 DEM = ["Văn", "Thị", "Minh", "Ngọc", "Thanh", "Đức", "Hữu", "Quốc", "Gia", "Bảo", "Thu", "Hoàng", "Xuân", "Kim",
@@ -161,7 +164,7 @@ def main():
         if not text or text in seen or text == template:
             continue
         seen.add(text)
-        out.append({"id": f"syn_{len(out):05d}", "text": text, "tts_text": spell(text), "region": rng.choice(REGIONS),
+        out.append({"id": f"syn_{len(out):05d}", "text": text, "tts_text": spell(text), "region": rng.choices(list(REGIONS), weights=list(REGIONS.values()))[0],
                     "template": tid})
     path = Path(args.out)
     path.parent.mkdir(parents=True, exist_ok=True)

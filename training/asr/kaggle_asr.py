@@ -83,7 +83,8 @@ print(json.dumps({"model": asr.MODEL, "ct2": asr.CT2, "batch": asr.BATCH_SIZE, "
                   "reserved_peak_gb": gb(torch.cuda.max_memory_reserved()), "cuda_context_gb": gb(total - free0)}))
 """
 
-# Sinh audio TTS bằng VieNeu-TTS-v3-Turbo (Apache-2.0): mỗi câu một giọng có sẵn thuộc đúng miền của câu, 48 kHz -> 16 kHz mono
+# Sinh audio TTS bằng VieNeu-TTS-v3-Turbo (Apache-2.0): mỗi câu một giọng có sẵn thuộc đúng miền của câu, chia đều nam / nữ,
+# 48 kHz -> 16 kHz mono
 TTS = r"""
 import collections, json, os, sys, time, zlib
 import numpy as np, soundfile as sf, soxr
@@ -92,13 +93,15 @@ src, out, batch = sys.argv[1], sys.argv[2], int(sys.argv[3])
 rows = [json.loads(l) for l in open(src, encoding="utf-8")]
 os.makedirs(f"{out}/audio", exist_ok=True)
 tts = Vieneu()
-by_region = collections.defaultdict(list)
+by_rg = collections.defaultdict(list)  # (miền, giới) -> giọng có sẵn
 for _, name in tts.list_preset_voices():
-    by_region[tts.get_preset_voice(name).get("region")].append(name)
-by_region = {r: sorted(v) for r, v in by_region.items()}
-print({r: len(v) for r, v in by_region.items()}, flush=True)
-for r in rows:  # giọng cố định theo id (crc32) để chạy lại ra cùng kết quả
-    vs = by_region[r["region"]]
+    v = tts.get_preset_voice(name)
+    by_rg[(v.get("region"), v.get("gender"))].append(name)
+by_rg = {k: sorted(v) for k, v in by_rg.items()}
+print({f"{r}/{g}": len(v) for (r, g), v in sorted(by_rg.items())}, flush=True)
+for r in rows:  # chia đều nam / nữ trong miền rồi chọn giọng; cố định theo id (crc32) để chạy lại ra cùng kết quả
+    genders = sorted(g for (reg, g) in by_rg if reg == r["region"])
+    vs = by_rg[(r["region"], genders[zlib.crc32((r["id"] + "/g").encode()) % len(genders)])]
     r["voice"] = vs[zlib.crc32(r["id"].encode()) % len(vs)]
 groups = collections.defaultdict(list)
 for r in rows:
