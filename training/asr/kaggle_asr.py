@@ -93,10 +93,13 @@ src, out, batch = sys.argv[1], sys.argv[2], int(sys.argv[3])
 rows = [json.loads(l) for l in open(src, encoding="utf-8")]
 os.makedirs(f"{out}/audio", exist_ok=True)
 tts = Vieneu()
+# Miền / giới của giọng có sẵn nằm trong file giọng đi kèm gói (get_preset_voice chỉ trả embedding và mã âm thanh)
+import vieneu
+meta = json.load(open(os.path.join(os.path.dirname(vieneu.__file__), "assets", "voices_v3_turbo.json"), encoding="utf-8"))["presets"]
 by_rg = collections.defaultdict(list)  # (miền, giới) -> giọng có sẵn
 for _, name in tts.list_preset_voices():
-    v = tts.get_preset_voice(name)
-    by_rg[(v.get("region"), v.get("gender"))].append(name)
+    if name in meta:
+        by_rg[(meta[name]["region"], meta[name]["gender"])].append(name)
 by_rg = {k: sorted(v) for k, v in by_rg.items()}
 print({f"{r}/{g}": len(v) for (r, g), v in sorted(by_rg.items())}, flush=True)
 for r in rows:  # chia đều nam / nữ trong miền rồi chọn giọng; cố định theo id (crc32) để chạy lại ra cùng kết quả
