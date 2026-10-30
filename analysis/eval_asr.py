@@ -10,7 +10,9 @@ Không đọc gì trong <split>_environment/ (luật 1).
 
 Ghi ra (thư mục outputs/ không lên git):
 - --out: mỗi dòng {"id", "transcript": lượt cuối, "history": [transcript các lượt user có audio trong lịch sử, theo thứ tự]}
-- <out>_details.jsonl: từng câu kèm câu gốc, để xem lỗi trên máy mình
+- <out>_details.jsonl: từng câu kèm câu gốc (và gợi ý từ vựng nếu có), để xem lỗi trên máy mình
+--vocab: gợi ý từ vựng dựng bằng lifemate.asr.build_vocab từ chính input của mẫu (context, tool_results của lịch sử),
+giống cách predict.py sẽ truyền vào; --vocab-apps thêm tên app đã cài.
 
 Hai cách chuẩn hóa trước khi so:
   (a) chữ thường + NFC + bỏ dấu câu
@@ -108,6 +110,8 @@ def main():
     ap.add_argument("--ids", default=str(REPO / "analysis/splits/val_ids.txt"))
     ap.add_argument("--model", help="đặt LIFEMATE_ASR_MODEL (mặc định theo lifemate/asr.py)")
     ap.add_argument("--out", default="outputs/val_transcripts.jsonl")
+    ap.add_argument("--vocab", action="store_true", help="gợi ý từ vựng từ input của mẫu (asr.build_vocab)")
+    ap.add_argument("--vocab-apps", action="store_true", help="thêm tên app đã cài (name_vi trong catalog) vào gợi ý")
     args = ap.parse_args()
     if args.model:
         os.environ["LIFEMATE_ASR_MODEL"] = args.model
@@ -121,6 +125,7 @@ def main():
         if item["id"] in wanted:
             by_id[item["id"]] = item
     items = [by_id[i] for i in wanted]
+    catalog = json.load(open(split_dir / "train_tools_catalog.json", encoding="utf-8")) if args.vocab_apps else None
 
     t0 = time.monotonic()
     asr.transcribe([str(split_dir / items[0]["audio"])])  # nạp mô hình trước, không tính vào thời gian mỗi mẫu
@@ -135,15 +140,16 @@ def main():
             turns = [t for t in item.get("history", []) if t.get("role") == "user" and t.get("audio")]
             paths = [str(split_dir / t["audio"]) for t in turns] + [str(split_dir / item["audio"])]
             refs = [t["audio_text"] for t in turns] + [item["audio_text"]]
+            vocab = asr.build_vocab(item["context"], item.get("history", []), catalog) if args.vocab else None
             start = time.monotonic()
-            hyps = asr.transcribe(paths)
+            hyps = asr.transcribe(paths, vocab=vocab)
             times.append(time.monotonic() - start)
             n_files += len(paths)
             fout.write(json.dumps({"id": item["id"], "transcript": hyps[-1], "history": hyps[:-1]}, ensure_ascii=False) + "\n")
             for j, (path, ref, hyp) in enumerate(zip(paths, refs, hyps)):
                 is_final = j == len(paths) - 1
-                fdet.write(json.dumps({"id": item["id"], "audio": Path(path).name, "final": is_final, "ref": ref, "hyp": hyp},
-                                      ensure_ascii=False) + "\n")
+                fdet.write(json.dumps({"id": item["id"], "audio": Path(path).name, "final": is_final, "ref": ref, "hyp": hyp,
+                                       "vocab": vocab}, ensure_ascii=False) + "\n")
                 all_pairs.append((ref, hyp))
                 if is_final:
                     final_pairs.append((ref, hyp))
@@ -153,7 +159,8 @@ def main():
     import torch
 
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
-    print(f"\nMô hình {asr.MODEL} | {asr.DTYPE} | lô {asr.BATCH_SIZE} | {gpu}")
+    print(f"\nMô hình {asr.MODEL} | {asr.DTYPE} | lô {asr.BATCH_SIZE} | chuẩn hóa số {'bật' if asr.NORMALIZE else 'tắt'} | "
+          f"gợi ý từ vựng {'tắt' if not args.vocab else 'có tên app' if args.vocab_apps else 'không tên app'} | {gpu}")
     print(f"{len(items)} mẫu, {n_files} file audio | nạp mô hình {load_time:.1f}s | "
           f"thời gian/mẫu TB {sum(times) / len(times):.2f}s, chậm nhất {max(times):.2f}s | "
           f"TB {sum(times) / n_files:.2f}s/file")

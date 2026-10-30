@@ -423,21 +423,21 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [x] Bộ chấm local: chạy lại call gold để lấy hash gold, tính state match + F1 đúng công thức (C) — xong 26/10: analysis/scorer.py, chấm đáp án train ra 100, file không gọi tool ra 7,18
 - [x] Tách tập validation \~300 mẫu, trong đó giữ riêng vài app không dùng khi train (C) — xong 26/10: 300 mẫu = 181 seen + 119 unseen (4 app giữ riêng: medication, library, bike\_rental, home\_security); train còn 1.245 mẫu
 - [ ] ASR zero-shot trên toàn bộ audio train và public test, lưu cache, đo WER/CER (A)
-- [ ] Agent zero-shot với LLM \~4B trên transcript gold, ghi điểm local đầu tiên (B)
+- [x] Agent zero-shot với LLM \~4B trên transcript gold, ghi điểm local đầu tiên (B) — xong 29/10 ở PR #3: 23,57 trên Kaggle T4 (300 mẫu val)
 - [x] Script chạy bọc từng mẫu bằng `try/except` và giới hạn thời gian, luôn ghi đủ một dòng cho mỗi mẫu; kiểm tra bằng `python -m zaic_tools --validate` trước khi nộp (C)
-- [ ] Nối ASR + agent, chạy toàn bộ public test, `--validate`, **nộp lần đầu** (C) — mốc G1, 30/10. Ngày 28/10 đã chạy thử trọn pipeline trên Kaggle T4 bằng `scripts/kaggle_t4.py` với agent khung: 634 mẫu, 0 lỗi, `--validate` sạch; file giống hệt bài 5,99 nên không nộp lại
+- [x] Nối ASR + agent, chạy toàn bộ public test, `--validate`, **nộp lần đầu** (C) — mốc G1, 30/10. Ngày 28/10 đã chạy thử trọn pipeline trên Kaggle T4 bằng `scripts/kaggle_t4.py` với agent khung: 634 mẫu, 0 lỗi, `--validate` sạch; file giống hệt bài 5,99 nên không nộp lại. Đã nộp G1 lúc 2:17 ngày 30/10 (ASR PhoWhisper-medium + LoRA, agent PR #3): 23,67 điểm public, val local 16,84
 
 ### Giai đoạn 2 — Cải thiện (31/10–6/11)
 
-- [ ] Fine-tune ASR trên audio train (cả audio lượt cuối lẫn audio lịch sử) (A)
-- [ ] Chuẩn hóa số, tiền, giờ trong transcript (*“năm trăm nghìn”*, *“5 rưỡi”*) (A)
+- [x] Fine-tune ASR trên audio train (cả audio lượt cuối lẫn audio lịch sử) (A) — xong 30/10 ở PR #2: PhoWhisper-medium + LoRA 2 epoch trên train\_ids, WER val lượt cuối 12,0% (bản gốc 28,7%)
+- [x] Chuẩn hóa số, tiền, giờ trong transcript (*“năm trăm nghìn”*, *“5 rưỡi”*) (A) — xong ở PR #2 (LIFEMATE\_ASR\_NORMALIZE=1) nhưng để tắt: mô hình LoRA đã tự viết chữ số như câu gốc, bật lên làm WER tăng từ 13,2% lên 14,4%
 - [ ] Nén schema tool để prompt lớn nhất còn dưới \~12K token (B)
 - [ ] Chuyển 1.545 quỹ đạo train thành dữ liệu SFT nhiều lượt có tool result (B)
 - [ ] LoRA SFT trên Kaggle/Colab; so điểm validation trước/sau (B)
 - [ ] Sinh dữ liệu tổng hợp cho app chưa thấy bằng LLM lớn (chỉ dùng lúc phát triển) (B, A hỗ trợ)
 - [ ] Phân tích lỗi mỗi tối, cập nhật bảng điểm (cả đội)
 - [ ] Đo thời gian/mẫu trên Kaggle T4 (chậm hơn máy chấm A30 khoảng 2–3 lần, nên đạt trên T4 là an toàn; riêng prefill prompt dài trên T4 chậm hơn nhiều hơn thế vì không có FlashAttention); mẫu chậm nhất phải dưới 20 giây (C) — 28/10: đã đo bằng `scripts/kaggle_t4.py`, số đo ở mục 7
-- [ ] Thêm bước `env.validate` trước mỗi lời gọi, sửa một lần rồi bỏ nếu vẫn lỗi — mục 14.1 (B)
+- [x] Thêm bước `env.validate` trước mỗi lời gọi, sửa một lần rồi bỏ nếu vẫn lỗi — mục 14.1 (B) — xong 29/10 ở PR #3
 - [ ] Thử từng luật chặn lời gọi trước khi gửi vào ToolEnv (dừng ngay sau ask\_missing\_info, không đọc lại điều lịch sử đã có, bỏ lệnh đọc trùng) trên validation — mục 14.2 (B viết, C đo)
 - [x] Sắp xếp mẫu sai theo số điểm bị mất, ưu tiên lỗi lệnh ghi — mục 14.3 (C)
 - [ ] Thử `hotwords` / `initial_prompt` cho ASR, chỉ giữ nếu WER giảm — mục 14.4 (A)

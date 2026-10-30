@@ -13,7 +13,9 @@ File này ghi những thay đổi của kế hoạch và repo, mục mới nhấ
 | **G1:** ASR medium + LoRA (lô 4) + agent `1ed316a` | 16,84 (14,77 / 20,00) | 15,0 / 35,2 | 3 |
 | ASR zero-shot + agent `1ed316a` | 11,42 (10,44 / 12,91) | 15,2 / 37,8 | 7 |
 
-G1 nộp đúng dòng in đậm; public test đang chạy trên Kaggle, nộp sáng 30/10.
+**Đã nộp G1 lúc 2:17 ngày 30/10: 23,67 điểm public** (lần nộp thử không gọi tool: 5,99). Điểm public cao hơn val local (16,84) với cùng cấu hình, trong khi lần nộp thử thì khớp (val 6,00, public 5,99): nhiều khả năng public test dễ hơn tập val tách từ train. Đội theo dõi qua các lần nộp sau; không phân tích nội dung public test để chỉnh tập val (luật 4).
+
+G1 nộp đúng dòng in đậm. Public test đã chạy xong (634 dòng, 0 lỗi, `--validate` sạch) và PR #3 đã merge vào `main` lúc 2:15 sáng 30/10 (commit `e1699b9`), code suy luận giống hệt bản tạo file nộp. Phong: merge `main` mới vào các nhánh đang làm (`phong/prefill-budget`, `phong/sft-v0`) trước khi mở PR, để PR chỉ còn phần thay đổi mới.
 
 ### Bảng xếp hạng public: không dùng làm chuẩn
 
@@ -30,12 +32,18 @@ Các đội đầu bảng đạt 95–98 điểm, và ngay ngày đầu mở đ�
 
 Tự xuất báo cáo lỗi trên máy mình (file chứa dữ liệu train, không gửi qua Zalo hay git): `uv run python analysis/error_report.py --root ../data/lifemate/train+public_test --submission <file nộp trên val> --ids analysis/splits/val_ids.txt --out outputs/errors.md`.
 
-Đang đo: cấu hình G1 với `--time-limit 75` (như GPU nhanh gấp khoảng 3 lần T4) để biết bao nhiêu điểm mất chỉ vì T4 chậm. Nếu chênh lệch lớn, khi đo chất lượng trên T4 sẽ dùng thêm `--predict-args "--time-limit 75"` để tách chất lượng khỏi tốc độ; Trí xác nhận sau khi có số.
+Đã đo: cấu hình G1 với `--time-limit 75` được **19,10** (seen 17,52 / unseen 21,50), không mẫu nào chạm 75 giây, so với 16,84 khi giới hạn 25 giây. Vậy T4 chậm chỉ làm mất khoảng 2,3 điểm; phần lớn điểm còn thiếu là do chất lượng agent và ASR. Cách đo từ nay: đo **chất lượng** trên T4 bằng `--predict-args "--time-limit 75"` (gần với máy chấm A30 nhanh hơn), còn **tốc độ** đo riêng bằng giới hạn mặc định 25 giây (đếm số mẫu vượt 30 giây). Ghi cả hai vào `analysis/runs.csv`.
 
 ### Ưu tiên giai đoạn 2 (31/10 → 6/11)
 
 - **Phong:** (1) sau khi nộp G1, push `phong/prefill-budget` và mở PR; (2) bắt đầu ngay LoRA SFT cho Qwen3-4B trên quỹ đạo của `train_ids` (không dùng mẫu val hay test để train), đây là đòn bẩy lớn nhất; (3) nén schema, PR riêng; (4) hệ số an toàn 1,15 → 1,05 chỉ giữ khi đo trên val có lợi.
-- **Huy:** (1) epoch 2 cho medium + LoRA; (2) giảm lỗi tên riêng và số (vd. sinh thêm audio TTS có tên người, số tiền, giờ); (3) merge PR #2 khi Huy rảnh.
+- **Huy:** (1) epoch 2 cho medium + LoRA; (2) giảm lỗi tên riêng và số (vd. sinh thêm audio TTS có tên người, số tiền, giờ); (3) merge PR #2 khi Huy rảnh. Chi tiết cho ngày 30/10:
+  - PR #2: **đã merge vào `main`** (commit `7e0a305`). Mặc định không đổi: chép lời 61 file audio val giống hệt bản trước. Huy merge `main` mới vào nhánh `huy/asr-vocab` trước khi mở PR gợi ý từ vựng.
+  - Epoch 2: **xong**: Trí chấm lại được WER lượt cuối 12,0% (CER 7,1%), đã cập nhật Kaggle Dataset `mattmoon31/zac2026-asr-phowhisper-medium-lora` lên bản này (kernel mới tự dùng bản mới nhất). Quy ước cũ: chỉ thay bản đang dùng khi WER lượt cuối trên val thấp hơn 13,2% (cách đo như cũ, tách seen/unseen). Nếu tốt hơn: đưa bản `merged/` mới lên repo HF `zac2026-lifemate/asr-phowhisper-medium-lora` rồi báo Trí cập nhật Kaggle Dataset.
+  - Phân tích lỗi của medium + LoRA theo loại từ (từ khóa hành động, tên riêng, số, từ tiếng Anh/mã), như bảng đã làm cho bản gốc, để biết sau LoRA còn sai nhiều nhất ở đâu.
+  - Gợi ý từ vựng: **PR #4 đã merge** (commit `e111cf6`, mặc định tắt); `predict.py` bật bằng `LIFEMATE_ASR_VOCAB=1` (commit `fe60f14`). Trí đang đo cả pipeline trên T4 (val, ASR 2 epoch, `--time-limit 75`) khi bật và tắt gợi ý để quyết có bật mặc định không.
+  - (Mô tả ban đầu) Thử gợi ý từ vựng (Hồ sơ mục 14.4) chỉ bằng thông tin có trong input của mẫu: `context.user_profile` (name, home_address, work_address, city), tên app trong `installed_apps`, tên người và địa điểm trong `tool_results` của lịch sử. Đưa vào Whisper qua `prompt_ids` (Transformers) hoặc `initial_prompt`/`hotwords` (faster-whisper). Chỉ giữ khi WER (nhất là tên riêng) trên val giảm thật và transcript không bị lặp lại đoạn gợi ý. Cần thêm tham số tùy chọn cho `transcribe()` (vd. `transcribe(paths, vocab=None)`, vẫn chạy như cũ khi không truyền); báo Trí để `predict.py` truyền vào.
+  - Luôn: chỉ train trên `train_ids`, val chỉ để đo, không dùng public/private test (luật 4).
 - **Trí:** rà và merge PR, đo mọi thay đổi trên T4, ghi `analysis/runs.csv`.
 
 ## 29/10/2026 (tối) — đính chính cách đặt bộ nhớ cho vLLM
