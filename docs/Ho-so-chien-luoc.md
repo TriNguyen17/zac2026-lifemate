@@ -448,13 +448,13 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 ### Giai đoạn 3 — Đóng gói Docker (7–10/11)
 
 - [ ] Đọc và làm đúng hướng dẫn Docker riêng của BTC khi được công bố (C)
-- [ ] Dockerfile: CUDA + vLLM + trọng số mô hình nằm sẵn trong image, đọc `/data`, ghi `result/submission.jsonl` (C)
+- [x] Dockerfile: CUDA + vLLM + trọng số mô hình nằm sẵn trong image, đọc `/data`, ghi `result/submission.jsonl` (C) — xong 31/10 (commit 07a6cb4): image `lifemate:sft-v0` có sẵn ASR 2 epoch + SFT v0, bỏ 8,2 GB cache uv; kiểm tra trong container `--network none` đạt (thư viện, GPU, tự nhận split, ASR). LLM 4B chưa chạy được trên GPU 8 GB của máy, để buổi thuê GPU
 - [ ] Script tự nhận tên split từ `/data/*_tools_catalog.json` và chạy được với cả hai kiểu gắn thư mục. `ToolEnv` tìm file theo đường dẫn `<root>/<split>/<split>_environment/<id>/state.json` (đã kiểm trong mã nguồn), nên nếu `/data` chính là thư mục split thì tạo symlink `/tmp/zroot/<split>` → `/data` rồi dùng `root="/tmp/zroot"`. Xác nhận lại với hướng dẫn Docker của BTC (C)
 - [ ] Xác nhận driver NVIDIA và phiên bản CUDA của máy chấm A30 (hỏi BTC hoặc xem hướng dẫn Docker). Ngày 28/10 đã chuyển sang bản CUDA 12.9, chạy được trên driver từ 525.60.13 (xem mục 2); khi thuê GPU, chọn máy có driver cũ (CUDA tối đa 12.2) để thử trường hợp xấu nhất (C)
-- [ ] Giảm kích thước image (khung hiện 26,9 GB chưa kể mô hình) để docker save và upload Drive nhanh hơn (C)
+- [ ] Giảm kích thước image (khung hiện 26,9 GB chưa kể mô hình) để docker save và upload Drive nhanh hơn (C) — 31/10: bỏ cache uv, thư viện còn 12,4 GB, cộng mô hình 9,6 GB
 - [ ] Chạy `docker run --network none` trên toàn bộ public test, so với file đã nộp (C)
 - [ ] Cố định seed, temperature 0; chạy 2 lần ra cùng hash (B, C)
-- [ ] Kiểm tra tổng tham số < 6B, LLM < 5B, ngữ cảnh ≤ 16.384 token (B)
+- [x] Kiểm tra tổng tham số < 6B, LLM < 5B, ngữ cảnh ≤ 16.384 token (B) — xong 31/10 trong image: ASR 0,764B + LLM 4,022B = 4,786B; max\_model\_len=16384 trong lifemate/agent.py
 - [ ] Kiểm tra giấy phép OSI của mọi mô hình và thư viện (A)
 - [ ] README: mô hình đã dùng, cách train, cách chạy; ghi nguồn dữ liệu “challenge.zalo.ai” theo điều 4.1 (cả đội)
 - [ ] Thuê GPU 24 GB trên RunPod hoặc Vast.ai khoảng 3–5 giờ (\~$2–4, tức 50.000–100.000 đ) để chạy thử Docker image và đo thời gian gần giống máy chấm. Chọn loại on-demand (không bị ngắt); ưu tiên A10 24 GB vì chậm hơn A30, đạt trên A10 là chắc chắn đạt (C)
