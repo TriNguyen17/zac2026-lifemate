@@ -6,6 +6,7 @@
     uv run python training/asr/kaggle_asr.py --model Qwen/Qwen3-ASR-0.6B-hf --eval-only --probe                       # đo zero-shot
     uv run python training/asr/kaggle_asr.py --eval-only --model-dataset mattmoon31/zac2026-asr-phowhisper-medium-lora \
         --eval-variants "|--vocab|--vocab --vocab-apps"                                                             # so gợi ý từ vựng
+    uv run python training/asr/kaggle_asr.py --tts-texts outputs/synth/texts.jsonl --model-dataset mattmoon31/zac2026-asr-phowhisper-medium-lora
     uv run python training/asr/kaggle_asr.py --model vinai/PhoWhisper-medium --slug lifemate-asr-oof-a \
         --train-args "--ids analysis/splits/oof_fold_a.txt --epochs 2" --eval-ids analysis/splits/oof_fold_b.txt     # transcript chia đôi
     uv run python training/asr/kaggle_asr.py --fetch                                                                   # chỉ tải lại kết quả
@@ -19,6 +20,7 @@ Luật 8: kernel luôn private. Luật 4: chỉ học từ train_ids (finetune_a
 """
 import argparse
 import base64
+import gzip
 import json
 import re
 import shutil
@@ -31,10 +33,11 @@ REPO = Path(__file__).resolve().parents[2]
 CODE_PATHS = ["pyproject.toml", "uv.lock", "lifemate", "training/asr", "analysis/eval_asr.py", "analysis/splits"]
 
 REMOTE = r'''# Sinh tự động bởi training/asr/kaggle_asr.py; sửa ở đó, không sửa ở đây.
-import base64, glob, io, json, os, shutil, subprocess, sys, tarfile, time
+import base64, glob, gzip, io, json, os, shutil, subprocess, sys, tarfile, time
 
 CFG = __CFG__
 CODE = "__CODE__"
+TEXTS = "__TEXTS__"  # câu cho TTS (gzip + base64), chỉ có ở chế độ --tts-texts
 SRC, OUT, PY, FT = "/tmp/lifemate", "/kaggle/working", "/tmp/lifemate/.venv/bin/python", "/tmp/ft"
 # Một GPU như máy chấm; Python 3.11 như Docker; cache và mô hình nằm ngoài /kaggle/working để không lẫn vào output
 ENV = dict(os.environ, PYTHONIOENCODING="utf-8", HF_HOME="/tmp/hf", UV_PYTHON="3.11", UV_PYTHON_DOWNLOADS="automatic",
@@ -80,6 +83,76 @@ gb = lambda b: round(b / 1e9, 2)
 print(json.dumps({"model": asr.MODEL, "ct2": asr.CT2, "batch": asr.BATCH_SIZE, "id": best[0], "files": len(paths), "s": round(dt, 2),
                   "gpu_used_by_asr_gb": gb(peak[0] - (total - free0)), "alloc_peak_gb": gb(torch.cuda.max_memory_allocated()),
                   "reserved_peak_gb": gb(torch.cuda.max_memory_reserved()), "cuda_context_gb": gb(total - free0)}))
+"""
+
+# Sinh audio TTS bằng VieNeu-TTS-v3-Turbo (Apache-2.0): mỗi câu một giọng có sẵn thuộc đúng miền của câu, chia đều nam / nữ,
+# 48 kHz -> 16 kHz mono
+TTS = r"""
+import collections, json, os, sys, time, zlib
+import numpy as np, soundfile as sf, soxr
+from vieneu import Vieneu
+src, out, batch = sys.argv[1], sys.argv[2], int(sys.argv[3])
+rows = [json.loads(l) for l in open(src, encoding="utf-8")]
+os.makedirs(f"{out}/audio", exist_ok=True)
+tts = Vieneu()
+# Miền / giới của giọng có sẵn nằm trong file giọng đi kèm gói (get_preset_voice chỉ trả embedding và mã âm thanh)
+import vieneu
+meta = json.load(open(os.path.join(os.path.dirname(vieneu.__file__), "assets", "voices_v3_turbo.json"), encoding="utf-8"))["presets"]
+by_rg = collections.defaultdict(list)  # (miền, giới) -> giọng có sẵn
+for _, name in tts.list_preset_voices():
+    if name in meta:
+        by_rg[(meta[name]["region"], meta[name]["gender"])].append(name)
+by_rg = {k: sorted(v) for k, v in by_rg.items()}
+print({f"{r}/{g}": len(v) for (r, g), v in sorted(by_rg.items())}, flush=True)
+for r in rows:  # chia đều nam / nữ trong miền rồi chọn giọng; cố định theo id (crc32) để chạy lại ra cùng kết quả
+    genders = sorted(g for (reg, g) in by_rg if reg == r["region"])
+    vs = by_rg[(r["region"], genders[zlib.crc32((r["id"] + "/g").encode()) % len(genders)])]
+    r["voice"] = vs[zlib.crc32(r["id"].encode()) % len(vs)]
+groups = collections.defaultdict(list)
+for r in rows:
+    groups[r["voice"]].append(r)
+t0, done, total = time.monotonic(), 0, 0.0
+with open(f"{out}/manifest.jsonl", "w", encoding="utf-8") as f:
+    for voice, rs in sorted(groups.items()):
+        for i in range(0, len(rs), batch):
+            chunk = rs[i:i + batch]
+            wavs = tts.infer_batch([r["tts_text"] for r in chunk], voice=voice)
+            for r, w in zip(chunk, wavs):
+                w16 = soxr.resample(np.asarray(w, dtype=np.float32).reshape(-1), tts.sample_rate, 16000)
+                sf.write(f"{out}/audio/{r['id']}.wav", w16, 16000, subtype="PCM_16")
+                total += len(w16) / 16000
+                f.write(json.dumps({"id": r["id"], "audio": f"audio/{r['id']}.wav", "text": r["text"], "region": r["region"],
+                                    "voice": voice, "template": r["template"], "dur": round(len(w16) / 16000, 2)},
+                                   ensure_ascii=False) + "\n")
+            done += len(chunk)
+            print(f"{done}/{len(rows)} câu, {total / 3600:.2f} giờ audio, {time.monotonic() - t0:.0f}s", flush=True)
+print(json.dumps({"tts_rows": done, "tts_hours": round(total / 3600, 2), "tts_s": round(time.monotonic() - t0)}))
+"""
+
+# Kiểm tra audio TTS: ASR (mô hình đang dùng) nghe lại N câu đầu, WER so với câu đã đưa vào TTS
+TTS_QA = r"""
+import json, sys
+sys.path.insert(0, "."); sys.path.insert(0, "analysis")
+from lifemate.asr import transcribe
+from eval_asr import normalize, scores
+synth, n = sys.argv[1], int(sys.argv[2])
+rows = [json.loads(l) for l in open(f"{synth}/manifest.jsonl", encoding="utf-8")][:n]
+hyps = []
+for i in range(0, len(rows), 16):
+    hyps += transcribe([f"{synth}/{r['audio']}" for r in rows[i:i + 16]])
+res = {}
+for label, num in (("a", False), ("b", True)):
+    res[label] = scores([(normalize(r["text"], num), normalize(h, num)) for r, h in zip(rows, hyps)])
+by_region = {}
+for reg in ("Bắc", "Trung", "Nam"):
+    sel = [(normalize(r["text"], False), normalize(h, False)) for r, h in zip(rows, hyps) if r["region"] == reg]
+    if sel:
+        by_region[reg] = round(scores(sel)["wer"], 4)
+with open(f"{synth}/qa_samples.jsonl", "w", encoding="utf-8") as f:
+    for r, h in zip(rows, hyps):
+        f.write(json.dumps({"id": r["id"], "voice": r["voice"], "region": r["region"], "text": r["text"], "hyp": h}, ensure_ascii=False) + "\n")
+print(json.dumps({"qa_n": len(rows), "qa_wer_a": round(res["a"]["wer"], 4), "qa_cer_a": round(res["a"]["cer"], 4),
+                  "qa_wer_b": round(res["b"]["wer"], 4), "qa_wer_by_region": by_region}, ensure_ascii=False))
 """
 
 # Gộp adapter LoRA có sẵn (output của một lần fine-tune trước) vào mô hình gốc
@@ -139,11 +212,24 @@ try:
 
     data = os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/train/train.jsonl", recursive=True)[0]))
     info["data"] = data
-    ids = CFG["eval_ids"] or "analysis/splits/val_ids.txt"
+    ids = CFG["eval_ids"] or "analysis/splits/val_ids.txt"  # vd. nửa còn lại của train_ids khi làm transcript chia đôi
     if CFG["eval_limit"] and not CFG["eval_ids"]:
         ids = "/tmp/val_subset.txt"
         open(ids, "w").writelines(open(f"{SRC}/analysis/splits/val_ids.txt").readlines()[: CFG["eval_limit"]])
 
+    if CFG["tts"]:
+        synth = f"{OUT}/synth"
+        open("/tmp/texts.jsonl", "wb").write(gzip.decompress(base64.b64decode(TEXTS)))
+        info["tts_install_s"] = run([sys.executable, "-m", "pip", "install", "-q", "vieneu==3.8.3"])
+        open("/tmp/tts.py", "w", encoding="utf-8").write(TTS)
+        run([sys.executable, "/tmp/tts.py", "/tmp/texts.jsonl", synth, str(CFG["tts_batch"])], log=f"{OUT}/tts.log")
+        info["tts"] = json.loads(open(f"{OUT}/tts.log", encoding="utf-8").read().strip().splitlines()[-1])
+        if CFG["model_dataset"] and CFG["tts_qa"]:
+            open("/tmp/tts_qa.py", "w", encoding="utf-8").write(TTS_QA)
+            env = dict(OFFLINE, LIFEMATE_ASR_MODEL=CFG["model"], LIFEMATE_ASR_DTYPE="float16", LIFEMATE_ASR_BATCH="16")
+            run([PY, "/tmp/tts_qa.py", synth, str(CFG["tts_qa"])], log=f"{OUT}/tts_qa.log", env=env, cwd=SRC)
+            info["tts_qa"] = json.loads(open(f"{OUT}/tts_qa.log", encoding="utf-8").read().strip().splitlines()[-1])
+        sys.exit(0)  # chế độ TTS dừng ở đây; finally vẫn ghi run_info.json
     os.makedirs(f"{OUT}/ft", exist_ok=True)
     if CFG["eval_only"]:  # chỉ đo mô hình có sẵn, không fine-tune; mỗi biến thể là một bộ tham số cho eval_asr.py
         model_dir = CFG["model"]
@@ -156,8 +242,13 @@ try:
         info["merge_s"] = run([PY, "/tmp/merge.py", CFG["model"], adapter, f"{FT}/merged"], env=OFFLINE, cwd=SRC)
         shutil.copytree(adapter, f"{OUT}/ft/adapter", dirs_exist_ok=True)
     else:
-        info["train_s"] = run([PY, "training/asr/finetune_asr.py", "--root", data, "--out", FT, "--model", CFG["model"], *CFG["train_args"]],
-                              log=f"{OUT}/train.log", env=OFFLINE, cwd=SRC)
+        extra = []
+        if CFG["synth_from"]:  # audio TTS trong output của kernel --tts-texts (gắn qua kernel_sources)
+            manifest = glob.glob("/kaggle/input/**/synth/manifest.jsonl", recursive=True)[0]
+            info["synth_manifest"] = manifest
+            extra = ["--extra-manifest", manifest]
+        info["train_s"] = run([PY, "training/asr/finetune_asr.py", "--root", data, "--out", FT, "--model", CFG["model"],
+                               *extra, *CFG["train_args"]], log=f"{OUT}/train.log", env=OFFLINE, cwd=SRC)
         for name in ["summary.json", "train_log.jsonl"]:
             shutil.copy(f"{FT}/{name}", f"{OUT}/ft/{name}")
         shutil.copytree(f"{FT}/adapter", f"{OUT}/ft/adapter", dirs_exist_ok=True)
@@ -214,15 +305,18 @@ def build(args, user: str, kernel_dir: Path) -> str:
     cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
            "eval_base": args.eval_base, "probe": args.probe, "save_merged": args.save_merged,
            "adapter_from": args.adapter_from, "ct2": args.ct2, "eval_only": args.eval_only,
-           "model_dataset": args.model_dataset, "eval_variants": [v.strip() for v in args.eval_variants.split("|")] if args.eval_variants else [],
-           "eval_ids": args.eval_ids}
+           "model_dataset": args.model_dataset, "tts": bool(args.tts_texts), "synth_from": args.synth_from, "eval_ids": args.eval_ids, "tts_batch": args.tts_batch, "tts_qa": args.tts_qa, "eval_variants": [v.strip() for v in args.eval_variants.split("|")] if args.eval_variants else []}
     kernel_dir.mkdir(parents=True, exist_ok=True)
-    (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
-                                       encoding="utf-8")
+    texts = b""
+    if args.tts_texts:  # câu sinh từ train_ids (training/asr/synth_text.py), nằm trong outputs/ nên không qua git
+        lines = Path(args.tts_texts).read_bytes().splitlines(keepends=True)
+        texts = gzip.compress(b"".join(lines[: args.tts_limit] if args.tts_limit else lines))
+    (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode())
+                                       .replace("__TEXTS__", base64.b64encode(texts).decode()), encoding="utf-8")
     meta = {"id": f"{user}/{args.slug}", "title": args.slug, "code_file": "run.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_tpu": False, "enable_internet": True,
             "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset] + ([args.model_dataset] if args.model_dataset else []), "competition_sources": [],
-            "kernel_sources": [f"{user}/{args.adapter_from}"] if args.adapter_from else [], "model_sources": []}
+            "kernel_sources": [f"{user}/{k}" for k in (args.adapter_from, args.synth_from) if k], "model_sources": []}
     assert meta["is_private"]  # luật 8
     (kernel_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     return commit
@@ -245,6 +339,11 @@ def main():
     ap.add_argument("--eval-variants", help='với --eval-only: các bộ tham số cho eval_asr.py, cách nhau bằng "|", vd. "|--vocab"')
     ap.add_argument("--adapter-from", help="không fine-tune: gộp adapter LoRA trong output của kernel này (vd. lifemate-asr-ft-large)")
     ap.add_argument("--ct2", help="chuyển bản đã gộp sang CTranslate2 rồi đo qua faster-whisper, vd. int8_float16")
+    ap.add_argument("--synth-from", help="fine-tune có thêm audio TTS trong output của kernel này (vd. lifemate-asr-tts)")
+    ap.add_argument("--tts-texts", help="sinh audio TTS cho các câu này (outputs/synth/texts.jsonl) thay vì fine-tune")
+    ap.add_argument("--tts-limit", type=int, default=0, help="chỉ lấy N câu đầu (chạy thử)")
+    ap.add_argument("--tts-batch", type=int, default=32)
+    ap.add_argument("--tts-qa", type=int, default=300, help="cần --model-dataset: ASR nghe lại N câu TTS đầu để kiểm tra chất lượng")
     ap.add_argument("--slug", default="lifemate-asr-ft")
     ap.add_argument("--dataset", default="mattmoon31/zac2026-lifemate-data")
     ap.add_argument("--allow-dirty", action="store_true")

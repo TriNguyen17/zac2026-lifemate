@@ -9,7 +9,8 @@ Trên Kaggle T4 chạy qua training/asr/kaggle_asr.py.
 Luật 4: chỉ học từ mẫu train trong --ids (mặc định analysis/splits/train_ids.txt); script dừng nếu có id nào thuộc
 val_ids.txt, và chỉ đọc train.jsonl nên không chạm tới public/private test. Một phần nhỏ của train_ids (--dev-samples)
 được giữ lại để theo dõi loss và chọn checkpoint; validation chỉ dùng để đo sau cùng bằng eval_asr.py.
-Dữ liệu học: audio lượt cuối + audio các lượt user trong lịch sử, nhãn là audio_text. Không đọc <split>_environment/ (luật 1).
+Dữ liệu học: audio lượt cuối + audio các lượt user trong lịch sử, nhãn là audio_text; --extra-manifest thêm audio TTS
+của câu sinh từ train_ids (training/asr/synth_text.py) vào tập train. Không đọc <split>_environment/ (luật 1).
 Luật 6: LoRA được gộp (merge) vào trọng số gốc nên số tham số không đổi; <out>/merged nạp được như mô hình thường.
 """
 import argparse
@@ -108,6 +109,8 @@ def main():
     ap.add_argument("--dev-samples", type=int, default=60, help="số mẫu của train_ids giữ lại để theo dõi loss")
     ap.add_argument("--eval-every", type=int, default=100)
     ap.add_argument("--limit", type=int, default=0, help="chỉ dùng N câu đầu (chạy thử)")
+    ap.add_argument("--extra-manifest", help="audio tổng hợp (manifest.jsonl của kaggle_asr.py --tts-texts) thêm vào tập train, không vào dev")
+    ap.add_argument("--extra-limit", type=int, default=0, help="chỉ lấy N câu tổng hợp đầu")
     ap.add_argument("--no-augment", action="store_true")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--seed", type=int, default=2026)
@@ -131,6 +134,13 @@ def main():
     train_items, dev_items = utterances(split_dir, train_ids), utterances(split_dir, dev_ids)
     if args.limit:
         train_items, dev_items = train_items[: args.limit], dev_items[: max(args.limit // 4, 2)]
+    n_extra = 0
+    if args.extra_manifest:  # câu sinh từ train_ids (synth_text.py) đọc bằng TTS; dev vẫn chỉ có audio thật
+        base = Path(args.extra_manifest).parent
+        extra = [json.loads(line) for line in open(args.extra_manifest, encoding="utf-8")]
+        extra = extra[: args.extra_limit] if args.extra_limit else extra
+        train_items += [(str(base / r["audio"]), r["text"]) for r in extra]
+        n_extra = len(extra)
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -175,7 +185,7 @@ def main():
         model.train()
         return float(np.mean(losses))
 
-    info = {"model": args.model, "train_utterances": len(train_items), "dev_utterances": len(dev_items),
+    info = {"model": args.model, "train_utterances": len(train_items), "synthetic_utterances": n_extra, "dev_utterances": len(dev_items),
             "train_samples": len(train_ids), "dev_samples": len(dev_ids), "trainable_params": trainable,
             "total_params_with_lora": total, "steps_per_epoch": steps_per_epoch, "total_steps": total_steps,
             "args": vars(args)}
