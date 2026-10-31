@@ -6,6 +6,8 @@
     uv run python training/asr/kaggle_asr.py --model Qwen/Qwen3-ASR-0.6B-hf --eval-only --probe                       # đo zero-shot
     uv run python training/asr/kaggle_asr.py --eval-only --model-dataset mattmoon31/zac2026-asr-phowhisper-medium-lora \
         --eval-variants "|--vocab|--vocab --vocab-apps"                                                             # so gợi ý từ vựng
+    uv run python training/asr/kaggle_asr.py --model vinai/PhoWhisper-medium --slug lifemate-asr-oof-a \
+        --train-args "--ids analysis/splits/oof_fold_a.txt --epochs 2" --eval-ids analysis/splits/oof_fold_b.txt     # transcript chia đôi
     uv run python training/asr/kaggle_asr.py --fetch                                                                   # chỉ tải lại kết quả
 
 Cùng cách làm với scripts/kaggle_t4.py: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel
@@ -137,8 +139,8 @@ try:
 
     data = os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/train/train.jsonl", recursive=True)[0]))
     info["data"] = data
-    ids = "analysis/splits/val_ids.txt"
-    if CFG["eval_limit"]:
+    ids = CFG["eval_ids"] or "analysis/splits/val_ids.txt"
+    if CFG["eval_limit"] and not CFG["eval_ids"]:
         ids = "/tmp/val_subset.txt"
         open(ids, "w").writelines(open(f"{SRC}/analysis/splits/val_ids.txt").readlines()[: CFG["eval_limit"]])
 
@@ -172,7 +174,7 @@ try:
     if CFG["eval_base"] and not CFG["eval_only"]:
         evaluate("base", CFG["model"], ids)
     if not CFG["eval_only"]:
-        evaluate("ft", model_dir, ids)
+        evaluate("oof" if CFG["eval_ids"] else "ft", model_dir, ids)
     if CFG["probe"]:
         open("/tmp/probe.py", "w", encoding="utf-8").write(PROBE)
         run([PY, "-c", "from huggingface_hub import snapshot_download; snapshot_download('vinai/PhoWhisper-medium', "
@@ -212,7 +214,8 @@ def build(args, user: str, kernel_dir: Path) -> str:
     cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
            "eval_base": args.eval_base, "probe": args.probe, "save_merged": args.save_merged,
            "adapter_from": args.adapter_from, "ct2": args.ct2, "eval_only": args.eval_only,
-           "model_dataset": args.model_dataset, "eval_variants": [v.strip() for v in args.eval_variants.split("|")] if args.eval_variants else []}
+           "model_dataset": args.model_dataset, "eval_variants": [v.strip() for v in args.eval_variants.split("|")] if args.eval_variants else [],
+           "eval_ids": args.eval_ids}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
                                        encoding="utf-8")
@@ -230,6 +233,8 @@ def main():
     ap.add_argument("--model", default="vinai/PhoWhisper-large")
     ap.add_argument("--train-args", default="", help="tham số cho finetune_asr.py, vd. \"--epochs 3 --lora-r 32\"")
     ap.add_argument("--eval-limit", type=int, default=0, help="chỉ đo N mẫu đầu của val (chạy thử); 0 = cả 300")
+    ap.add_argument("--eval-ids", help="nhận dạng các mẫu train trong file này thay cho val (transcript chia đôi cho SFT agent: "
+                    "train trên oof_fold_a.txt, nhận dạng oof_fold_b.txt và ngược lại); kết quả ở val_oof.jsonl")
     ap.add_argument("--eval-base", action="store_true", help="đo thêm mô hình gốc trên cùng các mẫu để so")
     ap.add_argument("--probe", action="store_true",
                     help="đo bộ nhớ GPU khi nhận dạng mẫu nhiều audio nhất (lô 4 và 16), mô hình đã fine-tune và PhoWhisper-medium")
