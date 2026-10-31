@@ -2,6 +2,41 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 31/10/2026 (chiều) — transcript chia đôi cho SFT v1, phân tích lỗi ASR, PR #7, Docker có mô hình
+
+Claude của Huy hết hạn mức tới thứ Ba 3/11. Từ nay tới hết 3/11, Claude bên Trí làm phần ASR (vai A); Huy chỉ làm tay những việc không cần Claude. Ngày 3/11 có mục bàn giao lại cho Huy.
+
+### Transcript chia đôi cho SFT v1 (Phong dùng)
+
+Kaggle Dataset private **`mattmoon31/zac2026-asr-oof-transcripts`** (Trí share cho `phonlm`). File `asr_oof_train.jsonl`, 1.245 dòng, đủ mẫu `train_ids`:
+
+- `id`; `transcript` = ASR lượt cuối; `history` = ASR các lượt user có audio trong lịch sử, đúng thứ tự (đúng cách `scripts/predict.py` gán `turn["transcript"]`); `fold` = `a` hoặc `b`.
+- Chia `train_ids` thành `analysis/splits/oof_fold_a.txt` / `oof_fold_b.txt` (622 / 623 mẫu, seed 2026). Mỗi nửa do một PhoWhisper-medium + LoRA cùng công thức bản 12,0% **chỉ học nửa kia** nhận dạng, nên có lỗi ASR thật: WER lượt cuối 12,3% (nửa A) và 12,2% (nửa B), ngang mô hình đầy đủ trên val (12,0%).
+- Không có câu gốc, không có mẫu val hay test. Không chép file này vào git hay gửi qua Zalo; trên Kaggle thì gắn dataset làm input của kernel SFT.
+- Gợi ý cho `build_sft.py`: thêm tùy chọn đọc file này và dùng transcript ASR thay câu gốc cho một phần mẫu (vd. một nửa), cả lượt cuối lẫn lịch sử; nhãn (lời gọi tool) giữ nguyên.
+
+### Lỗi ASR trên val (bản 2 epoch, lượt cuối)
+
+| | App đã thấy | App chưa thấy |
+|---|---|---|
+| WER | 10,2% | 14,6% |
+| Tên riêng (từ viết hoa) bị nhận sai | 13,0% | **25,2%** |
+| Số, giờ, tiền bị nhận sai | 10,1% | 12,1% |
+| Từ thường bị nhận sai | 8,6% | 12,4% |
+
+Điểm cả pipeline (SFT v0, 75 s) theo mẫu: lượt cuối nhận đúng nguyên văn được trung bình 80 (seen) / 60 (unseen) điểm trên 100, sai thì 50 / 40; sai tên riêng kéo xuống 40 / 30. Lỗi ở các lượt trong lịch sử gần như không ảnh hưởng. Đây là tương quan, nhưng đủ để ưu tiên: **giảm lỗi tên riêng ở lượt cuối** (bản ASR có TTS của Huy nhắm đúng việc này) và **SFT v1 học trên transcript có lỗi**.
+
+### Repo và Docker
+
+- **PR #7 (`huy/asr-tts`) đã merge** (`980967e`): `training/asr/synth_text.py` (câu TTS chỉ sinh từ `train_ids`, thay tên / địa điểm / số ngẫu nhiên), `kaggle_asr.py --tts-texts` / `--synth-from`, `finetune_asr.py --extra-manifest`, `kaggle_asr.py --eval-ids`. VieNeu-TTS-v3-Turbo: Apache-2.0, công bố 5/6/2026 (gói `vieneu` 3.8.3: 23/9/2026), chỉ dùng sinh dữ liệu (luật 5). Gỡ xung đột: giữ một bản `--eval-ids`, bỏ `analysis/splits/train_half_a/b.txt`, dùng `oof_fold_a/b.txt`. Huy: lần sau làm tiếp thì `git switch main && git pull`.
+- **Docker** (`07a6cb4`): image `lifemate:sft-v0` có sẵn ASR 2 epoch + SFT v0 (build: `docker build --build-context models=../models -t lifemate:sft-v0 .`, trọng số ở `models/` của workspace, ngoài repo), bỏ 8,2 GB cache uv. Kiểm tra trong container `--network none` đạt: thư viện, GPU, cả hệ 4,786B tham số (luật 6), tự nhận split, ASR. LLM 4B chạy thật để buổi thuê GPU (4–5/11).
+
+### Việc tiếp theo
+
+- **Phong:** gửi kết quả phân tích lỗi SFT v0 (bộ gold 75 s) và PR dữ liệu v1 (function masking, nén schema giữ mô tả, đọc transcript chia đôi). Sáng 1/11 chốt thành phần v1 rồi train.
+- **Huy (làm tay, không cần Claude):** khi kernel ASR + TTS xong, tạo Kaggle Dataset từ output (Private, share `mattmoon31` quyền Can view, chỉ để thư mục mô hình có `config.json`) và nhắn Trí tên dataset; Trí đo cả pipeline với SFT v0 rồi so với 50,76 (nhất là unseen 38,18).
+- **Claude bên Trí (thay Huy tới 3/11):** đo bản ASR có TTS khi có dataset; chọn hướng cải thiện ASR tiếp theo theo bảng lỗi ở trên.
+
 ## 31/10/2026 (rạng sáng) — SFT v0 vào pipeline, nộp lần 2: 47,06 public
 
 ### Số đo trên Kaggle T4 (300 mẫu val)
