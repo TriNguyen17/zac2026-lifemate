@@ -7,6 +7,8 @@
     uv run python training/asr/kaggle_asr.py --eval-only --model-dataset mattmoon31/zac2026-asr-phowhisper-medium-lora \
         --eval-variants "|--vocab|--vocab --vocab-apps"                                                             # so gợi ý từ vựng
     uv run python training/asr/kaggle_asr.py --tts-texts outputs/synth/texts.jsonl --model-dataset mattmoon31/zac2026-asr-phowhisper-medium-lora
+    uv run python training/asr/kaggle_asr.py --model vinai/PhoWhisper-medium --train-args "--ids analysis/splits/train_half_a.txt --epochs 2" \
+        --eval-ids analysis/splits/train_half_b.txt                                                               # transcript chia đôi
     uv run python training/asr/kaggle_asr.py --fetch                                                                   # chỉ tải lại kết quả
 
 Cùng cách làm với scripts/kaggle_t4.py: đóng gói code của commit HEAD (git archive) vào chính file script của một kernel
@@ -210,7 +212,7 @@ try:
 
     data = os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/train/train.jsonl", recursive=True)[0]))
     info["data"] = data
-    ids = "analysis/splits/val_ids.txt"
+    ids = CFG["eval_ids"] or "analysis/splits/val_ids.txt"  # vd. nửa còn lại của train_ids khi làm transcript chia đôi
     if CFG["eval_limit"]:
         ids = "/tmp/val_subset.txt"
         open(ids, "w").writelines(open(f"{SRC}/analysis/splits/val_ids.txt").readlines()[: CFG["eval_limit"]])
@@ -303,7 +305,7 @@ def build(args, user: str, kernel_dir: Path) -> str:
     cfg = {"commit": commit, "model": args.model, "train_args": args.train_args.split(), "eval_limit": args.eval_limit,
            "eval_base": args.eval_base, "probe": args.probe, "save_merged": args.save_merged,
            "adapter_from": args.adapter_from, "ct2": args.ct2, "eval_only": args.eval_only,
-           "model_dataset": args.model_dataset, "tts": bool(args.tts_texts), "synth_from": args.synth_from, "tts_batch": args.tts_batch, "tts_qa": args.tts_qa, "eval_variants": [v.strip() for v in args.eval_variants.split("|")] if args.eval_variants else []}
+           "model_dataset": args.model_dataset, "tts": bool(args.tts_texts), "synth_from": args.synth_from, "eval_ids": args.eval_ids, "tts_batch": args.tts_batch, "tts_qa": args.tts_qa, "eval_variants": [v.strip() for v in args.eval_variants.split("|")] if args.eval_variants else []}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     texts = b""
     if args.tts_texts:  # câu sinh từ train_ids (training/asr/synth_text.py), nằm trong outputs/ nên không qua git
@@ -324,6 +326,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="vinai/PhoWhisper-large")
     ap.add_argument("--train-args", default="", help="tham số cho finetune_asr.py, vd. \"--epochs 3 --lora-r 32\"")
+    ap.add_argument("--eval-ids", help="file id (trong repo) để đo và xuất transcript thay cho val, vd. analysis/splits/train_half_b.txt")
     ap.add_argument("--eval-limit", type=int, default=0, help="chỉ đo N mẫu đầu của val (chạy thử); 0 = cả 300")
     ap.add_argument("--eval-base", action="store_true", help="đo thêm mô hình gốc trên cùng các mẫu để so")
     ap.add_argument("--probe", action="store_true",
