@@ -3,6 +3,9 @@
     uv run python training/agent/kaggle_sft.py --train-args "--max-steps 6 --grad-accum 2 --limit 40" --eval-limit 10 \
         --slug lifemate-agent-sft-smoke                                                 # chạy thử
     uv run python training/agent/kaggle_sft.py --train-args "--epochs 2" --save-merged   # chạy đủ (v0)
+    uv run python training/agent/kaggle_sft.py --asr-dataset mattmoon31/zac2026-asr-oof-transcripts \
+        --build-args "--asr-frac 0.5 --mask-frac 0.3" --local-sft outputs/sft/v1/train.jsonl \
+        --train-args "--epochs 2" --save-merged --slug lifemate-agent-sft-v1                    # v1
     uv run python training/agent/kaggle_sft.py --fetch                                   # chỉ tải lại kết quả
 
 Cùng cách làm với scripts/kaggle_t4.py và training/asr/kaggle_asr.py: đóng gói code của commit HEAD (git archive) vào chính
@@ -93,8 +96,11 @@ try:
 
     data = os.path.dirname(glob.glob("/kaggle/input/**/train/train_tools_catalog.json", recursive=True)[0])
     info["data"] = data
-    info["build_s"] = run([PY, "training/agent/build_sft.py", "--data", data, "--out", SFT], log=f"{OUT}/build_sft.log",
-                          env=OFFLINE, cwd=SRC)
+    build_args = list(CFG["build_args"])
+    if CFG["asr_dataset"]:  # transcript chia đôi của train_ids (Kaggle Dataset gắn làm input)
+        build_args += ["--asr", glob.glob("/kaggle/input/**/asr_oof_train.jsonl", recursive=True)[0]]
+    info["build_s"] = run([PY, "training/agent/build_sft.py", "--data", data, "--out", SFT, *build_args],
+                          log=f"{OUT}/build_sft.log", env=OFFLINE, cwd=SRC)
     info["sft_sha256"] = hashlib.sha256(open(SFT, "rb").read()).hexdigest()
     info["sft_same_as_local"] = info["sft_sha256"] == CFG["local_sft_sha256"] if CFG["local_sft_sha256"] else None
     info["sft_meta"] = json.load(open(SFT.replace(".jsonl", ".meta.json"), encoding="utf-8"))
@@ -153,7 +159,8 @@ def build(args, user: str, kernel_dir: Path) -> str:
     commit = sh("git", "rev-parse", "--short", "HEAD", cwd=REPO).strip()
     tar = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD", "--", *CODE_PATHS], cwd=REPO, check=True, capture_output=True).stdout
     local = REPO / args.local_sft
-    cfg = {"commit": commit, "train_args": args.train_args.split(), "max_train_hours": args.max_train_hours,
+    cfg = {"commit": commit, "build_args": args.build_args.split(), "asr_dataset": args.asr_dataset,
+           "train_args": args.train_args.split(), "max_train_hours": args.max_train_hours,
            "eval": not args.no_eval, "eval_limit": args.eval_limit, "eval_args": args.eval_args.split(),
            "save_merged": args.save_merged,
            "local_sft_sha256": hashlib.sha256(local.read_bytes()).hexdigest() if local.is_file() else ""}
@@ -162,7 +169,8 @@ def build(args, user: str, kernel_dir: Path) -> str:
                                        encoding="utf-8")
     meta = {"id": f"{user}/{args.slug}", "title": args.slug, "code_file": "run.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_tpu": False, "enable_internet": True,
-            "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset], "competition_sources": [],
+            "machine_shape": "NvidiaTeslaT4", "dataset_sources": [args.dataset, *([args.asr_dataset] if args.asr_dataset else [])],
+            "competition_sources": [],
             "kernel_sources": [], "model_sources": []}
     assert meta["is_private"]  # luật 8
     (kernel_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
@@ -171,6 +179,10 @@ def build(args, user: str, kernel_dir: Path) -> str:
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--build-args", default="", help="tham số cho build_sft.py, vd. \"--asr-frac 0.5 --mask-frac 0.3\"")
+    ap.add_argument("--asr-dataset", default="",
+                    help="Kaggle Dataset có asr_oof_train.jsonl (vd. mattmoon31/zac2026-asr-oof-transcripts): gắn làm input "
+                         "và truyền --asr cho build_sft.py")
     ap.add_argument("--train-args", default="", help="tham số cho sft_lora.py, vd. \"--epochs 2 --rank 16\"")
     ap.add_argument("--max-train-hours", type=float, default=9,
                     help="dừng train sớm sau N giờ, chừa thời gian gộp và đo trong giới hạn 12 giờ của Kaggle")

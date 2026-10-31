@@ -1,7 +1,9 @@
 """Dựng dữ liệu SFT cho agent từ quỹ đạo gold của train (chỉ train_ids). Code train, không phải code suy luận.
 
     D=../data/lifemate/train+public_test
-    uv run python training/agent/build_sft.py --data $D/train --out outputs/sft/v0/train.jsonl
+    uv run python training/agent/build_sft.py --data $D/train --out outputs/sft/v0/train.jsonl --keep-holdout-refs  # v0
+    uv run python training/agent/build_sft.py --data $D/train --out outputs/sft/v1/train.jsonl \
+        --asr outputs/kaggle-datasets/asr-oof/asr_oof_train.jsonl --asr-frac 0.5 --mask-frac 0.3                  # v1
 
 Prompt dựng bằng chính lifemate/agent.py: build_prompt (SYSTEM_PROMPT, khối ngữ cảnh, lịch sử, nén lịch sử khi quá dài),
 tools_for + to_function cho schema, và _LLMBackend.encode (chat template Qwen, tokenize=False) để render, nên định dạng lúc
@@ -10,10 +12,16 @@ train giống hệt lúc suy luận. Đổi prompt trong agent.py thì chạy l�
 - Kết quả tool = tool_results gold qua agent._dumps(..., RESULT_CHARS), như kết quả env.call agent đưa lại cho LLM
   (30/10: replay 2.828 lời gọi gold của train_ids trong ToolEnv cho kết quả trùng hệt tool_results, nên không cần replay).
 - Kết thúc bằng "XONG", trừ khi lời gọi cuối là sys.ask_missing_info (agent dừng ngay sau lệnh hỏi). Đáp án rỗng -> "XONG" ngay.
-- Transcript = audio_text (gold), giống analysis/eval_agent_gold.py.
-- Bỏ schema của app giữ riêng (holdout_apps.txt) khỏi danh sách tool, để app của val unseen vẫn là app mô hình chưa thấy.
+- Transcript = audio_text (gold), giống analysis/eval_agent_gold.py. --asr (transcript chia đôi của ASR, Kaggle Dataset
+  mattmoon31/zac2026-asr-oof-transcripts): --asr-frac mẫu dùng transcript ASR thay câu gốc, cả lượt cuối lẫn các lượt user
+  trong lịch sử (giống predict.py); nhãn giữ nguyên. Mỗi nửa train_ids do mô hình ASR chỉ học nửa kia nhận dạng, nên có
+  lỗi như lúc chạy thật (WER 12,2-12,3%).
+- --mask-frac: function masking (Hammer, arXiv 2410.04587) cho một phần mẫu, xem Masker.
+- Bỏ schema của app giữ riêng (holdout_apps.txt) khỏi danh sách tool, để app của val unseen vẫn là app mô hình chưa thấy;
+  bỏ luôn 38 mẫu mà lịch sử gọi tool của app giữ riêng hay lệnh hỏi nhắc tool của chúng (v0 còn giữ, --keep-holdout-refs).
+- Mẫu nào dùng ASR, mẫu nào masking: chọn ngẫu nhiên độc lập theo --seed, nên chạy lại (trên máy hay Kaggle) ra cùng file.
 
-Mỗi dòng ra: {id, text, spans, n_tokens, n_train_tokens, n_turns, kind}. spans = các đoạn ký tự [start, end) tính loss: các
+Mỗi dòng ra: {id, text, spans, n_tokens, n_train_tokens, n_turns, kind, asr, masked}. spans = các đoạn ký tự [start, end) tính loss: các
 lượt assistant trả lời yêu cầu cuối, từ sau "<|im_start|>assistant\\n" tới hết "<|im_end|>"; lượt assistant trong lịch sử
 không tính loss. Bên trainer: tokenize text với add_special_tokens=False, token nằm trong span thì giữ nhãn, còn lại -100.
 
@@ -25,7 +33,10 @@ n_tokens <= --max-tokens. File ra chứa dữ liệu train: để trong outputs/
 import argparse
 import hashlib
 import json
+import random
+import re
 import statistics
+import string
 import subprocess
 import sys
 from pathlib import Path
@@ -53,6 +64,119 @@ def read_ids(path) -> list[str]:
     return [line.strip() for line in open(path) if line.strip()]
 
 
+class Masker:
+    """Function masking cho một mẫu: đổi tên tool thành chuỗi ngẫu nhiên (tool cùng app chung một tiền tố giả, giữ dạng
+    app.tool) và đổi tên tham số có mô tả, giữ nguyên mọi mô tả, để mô hình chọn tool và điền tham số theo mô tả thay vì nhớ
+    tên (app chưa thấy ở val unseen và test). Tham số không có mô tả (82/249 trong catalog train) hoặc mô tả chỉ là gợi ý định
+    dạng (45/249, vd. start/end chỉ ghi "ISO-8601 ...") giữ tên thật: tên là manh mối nghĩa duy nhất của chúng.
+    Đổi đồng bộ ở schema, lời gọi gold, lời gọi trong lịch sử, tên tool nhắc trong mô tả ("lấy từ
+    smart_home.get_status"), tên tham số nhắc trong mô tả cấp tool ("Bắt buộc một trong: contact_id hoặc phone_number") và
+    đối số tool_name / params của sys.ask_missing_info. sys.ask_missing_info giữ tên thật (SYSTEM_PROMPT gọi đúng tên nó);
+    kết quả tool giữ nguyên."""
+
+    def __init__(self, tools: list[dict], rng: random.Random):
+        self.rng, self.used = rng, set()
+        self.names, self.params, apps = {}, {}, {}  # tên thật -> tên giả
+        for f in tools:
+            name = f["function"]["name"]
+            if name != A.ASK_TOOL:
+                app = name.split(".")[0]
+                apps.setdefault(app, self._fresh())
+                self.names[name] = f"{apps[app]}.{self._fresh()}"
+        self.schemas = {f["function"]["name"]: f["function"]["parameters"] for f in tools}
+        self.tool_re = self._word_re(self.names)
+        self.tools = [self._function(f) for f in tools]
+
+    def _fresh(self) -> str:
+        while True:
+            s = self.rng.choice(string.ascii_lowercase) + "".join(
+                self.rng.choices(string.ascii_lowercase + string.digits, k=self.rng.randint(3, 7)))
+            if s not in self.used:
+                self.used.add(s)
+                return s
+
+    @staticmethod
+    def _word_re(names):
+        names = sorted(names, key=len, reverse=True)
+        return re.compile(r"(?<![\w.])(" + "|".join(map(re.escape, names)) + r")(?![\w])") if names else None
+
+    # Phần chỉ nói định dạng trong mô tả tham số; bỏ đi mà không còn chữ nào thì mô tả không cho biết nghĩa của tham số
+    FORMAT_ONLY = re.compile(r"ISO-8601(?: đầy đủ giây và offset múi giờ)?|YYYY-MM-DD|HH:MM|ví dụ \S+|[Gg]iữ nguyên chuỗi"
+                             r"|[Ss]ố nguyên(?:, không dấu chấm(?: hay|,) phẩy(?: hay đơn vị)?)?"
+                             r"|\(ID lấy từ kết quả tool đọc, không đoán\)")
+
+    def _pname(self, name: str, spec) -> str:
+        desc = spec.get("description") if isinstance(spec, dict) else None
+        if isinstance(desc, str) and re.search(r"\w\w", self.FORMAT_ONLY.sub("", desc)):
+            return self.params.setdefault(name, self._fresh())
+        return name
+
+    def _text(self, s: str, pattern=None, mapping=None) -> str:
+        if self.tool_re:
+            s = self.tool_re.sub(lambda m: self.names[m.group(1)], s)
+        return pattern.sub(lambda m: mapping[m.group(1)], s) if pattern else s
+
+    def _schema(self, node):
+        if isinstance(node, list):
+            return [self._schema(v) for v in node]
+        if not isinstance(node, dict):
+            return node
+        props = node.get("properties") if isinstance(node.get("properties"), dict) else {}
+        out = {}
+        for k, v in node.items():
+            if k == "properties" and props:
+                out[k] = {self._pname(p, spec): self._schema(spec) for p, spec in props.items()}
+            elif k == "required" and isinstance(v, list):
+                out[k] = [self._pname(p, props.get(p)) for p in v]
+            elif k == "description" and isinstance(v, str):
+                out[k] = self._text(v)
+            else:
+                out[k] = self._schema(v)
+        return out
+
+    def _function(self, f: dict) -> dict:
+        fn = f["function"]
+        if fn["name"] == A.ASK_TOOL:
+            return f
+        params = self._schema(fn["parameters"])
+        top = {p: self.params[p] for p, spec in (fn["parameters"].get("properties") or {}).items()
+               if self._pname(p, spec) != p}
+        desc = self._text(fn["description"], self._word_re(top), top)
+        return {"type": "function", "function": {"name": self.names[fn["name"]], "description": desc, "parameters": params}}
+
+    def _args(self, node, value):
+        if isinstance(value, dict) and isinstance(node, dict) and isinstance(node.get("properties"), dict):
+            props = node["properties"]
+            return {self._pname(k, props.get(k)): self._args(props.get(k), v) for k, v in value.items()}
+        if isinstance(value, list) and isinstance(node, dict) and isinstance(node.get("items"), dict):
+            return [self._args(node["items"], v) for v in value]
+        return value
+
+    def call(self, name: str, args: dict) -> tuple[str, dict]:
+        if name == A.ASK_TOOL:
+            target, missing = args.get("tool_name"), args.get("params")
+            props = (self.schemas.get(target) or {}).get("properties") or {}
+            args = dict(args, tool_name=self.names.get(target, target))
+            if isinstance(missing, list):
+                args["params"] = [self._pname(p, props.get(p)) if isinstance(p, str) else p for p in missing]
+            return name, args
+        return self.names.get(name, name), self._args(self.schemas.get(name), args)
+
+    def history(self, history: list[dict]) -> list[dict]:
+        out = []
+        for turn in history:
+            if turn.get("role") == "assistant" and turn.get("tool_calls"):
+                calls = []
+                for c in turn["tool_calls"]:
+                    if isinstance(c, dict) and "name" in c:
+                        name, args = self.call(c["name"], c.get("arguments") or {})
+                        c = dict(c, name=name, arguments=args)
+                    calls.append(c)
+                turn = dict(turn, tool_calls=calls)
+            out.append(turn)
+        return out
+
+
 def gold_turns(calls: list[dict], kinds: dict) -> list[list[int]]:
     """Chia chỉ số lời gọi gold thành các lượt assistant: ngắt sau mỗi lệnh đọc."""
     turns, cur = [], []
@@ -64,7 +188,9 @@ def gold_turns(calls: list[dict], kinds: dict) -> list[list[int]]:
     return turns + [cur] if cur else turns
 
 
-def build_one(item: dict, catalog: dict, holdout: set[str], enc: Encoder) -> dict:
+def build_one(item: dict, catalog: dict, holdout: set[str], enc: Encoder, asr: dict | None = None,
+              mask_rng: random.Random | None = None) -> dict:
+    """asr: dòng {id, transcript, history} của file transcript chia đôi (None = câu gốc). mask_rng: có thì masking."""
     context = dict(item["context"])
     context["installed_apps"] = {k: v for k, v in (context.get("installed_apps") or {}).items() if k not in holdout}
     specs = A.tools_for(context, catalog)
@@ -75,13 +201,24 @@ def build_one(item: dict, catalog: dict, holdout: set[str], enc: Encoder) -> dic
     if missing:
         raise ValueError(f"lời gọi gold không có trong danh sách tool: {missing}")
 
-    history = [dict(t, transcript=t.get("audio_text")) if t.get("role") == "user" else t for t in item.get("history", [])]
-    msgs, _ = A.build_prompt(enc, item["audio_text"], context, history, tools)
+    transcript, user_texts = item["audio_text"], None
+    if asr is not None:
+        transcript, user_texts = asr["transcript"], iter(asr["history"])
+        if len(asr["history"]) != sum(t.get("role") == "user" for t in item.get("history", [])):
+            raise ValueError("số lượt user trong lịch sử khác số transcript ASR của lịch sử")
+    history = [dict(t, transcript=next(user_texts) if user_texts else t.get("audio_text")) if t.get("role") == "user"
+               else t for t in item.get("history", [])]
+    mask = Masker(tools, mask_rng) if mask_rng else None
+    if mask:
+        tools, history = mask.tools, mask.history(history)
+    msgs, _ = A.build_prompt(enc, transcript, context, history, tools)
     prompts = []  # văn bản agent đưa vào LLM ở từng bước
     for group in gold_turns(calls, kinds):
         prompts.append(enc.render(msgs, tools, True))
+        named = [mask.call(calls[i]["name"], calls[i]["arguments"]) if mask else (calls[i]["name"], calls[i]["arguments"])
+                 for i in group]
         msgs.append({"role": "assistant", "content": "", "tool_calls": [
-            {"type": "function", "function": {"name": calls[i]["name"], "arguments": calls[i]["arguments"]}} for i in group]})
+            {"type": "function", "function": {"name": name, "arguments": args}} for name, args in named]})
         if calls[group[-1]]["name"] != A.ASK_TOOL:  # sau lệnh hỏi agent dừng, không có kết quả tool nào đưa lại LLM
             msgs.extend({"role": "tool", "content": A._dumps(results[i] if i < len(results) else {}, A.RESULT_CHARS)}
                         for i in group)
@@ -105,7 +242,7 @@ def build_one(item: dict, catalog: dict, holdout: set[str], enc: Encoder) -> dic
     n_train = sum(1 for s, e in offsets if any(a <= s and e <= b for a, b in spans))
     kind = "empty" if not calls else "ask" if calls[-1]["name"] == A.ASK_TOOL else "act"
     return {"id": item["id"], "text": text, "spans": spans, "n_tokens": len(ids), "n_train_tokens": n_train,
-            "n_turns": len(spans), "kind": kind}
+            "n_turns": len(spans), "kind": kind, "asr": asr is not None, "masked": mask is not None}
 
 
 def main():
@@ -115,6 +252,13 @@ def main():
     ap.add_argument("--holdout", default=str(REPO / "analysis/splits/holdout_apps.txt"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-tokens", type=int, default=10240, help="max_seq_length của trainer; mẫu dài hơn là lỗi")
+    ap.add_argument("--asr", help="asr_oof_train.jsonl {id, transcript, history, fold}: transcript chia đôi của train_ids")
+    ap.add_argument("--asr-frac", type=float, default=0.5, help="tỉ lệ mẫu dùng transcript ASR thay câu gốc (cần --asr)")
+    ap.add_argument("--mask-frac", type=float, default=0.0, help="tỉ lệ mẫu function masking (0 = tắt)")
+    ap.add_argument("--seed", type=int, default=2026, help="chọn mẫu ASR / masking và tên giả")
+    ap.add_argument("--keep-holdout-refs", action="store_true",
+                    help="giữ 38 mẫu có lời gọi tool của app giữ riêng trong lịch sử hoặc trong tool_name của lệnh hỏi "
+                         "(schema đã bỏ nhưng tên tool và kết quả vẫn vào prompt); mặc định bỏ, giữ để dựng lại đúng v0")
     args = ap.parse_args()
 
     data = Path(args.data)
@@ -127,17 +271,33 @@ def main():
         sys.exit(f"{len(leaked)} id thuộc val_ids.txt nằm trong --ids, vd. {sorted(leaked)[:3]}")
     items = {d["id"]: d for d in map(json.loads, open(data / "train.jsonl", encoding="utf-8"))}
     catalog = json.load(open(data / "train_tools_catalog.json", encoding="utf-8"))
+    asr = {}
+    if args.asr:
+        asr = {d["id"]: d for d in map(json.loads, open(args.asr, encoding="utf-8"))}
+        if set(asr) & set(read_ids(REPO / "analysis/splits/val_ids.txt")):
+            sys.exit("file --asr có id của val_ids.txt (luật 4: chỉ train_ids)")
+        if set(ids) - set(asr):
+            sys.exit(f"file --asr thiếu {len(set(ids) - set(asr))} id của --ids")
+    # Chọn đúng round(frac × n) mẫu, độc lập giữa ASR và masking; Random(str) không phụ thuộc PYTHONHASHSEED
+    asr_ids = set(random.Random(f"{args.seed}:asr").sample(ids, round(args.asr_frac * len(ids)))) if asr else set()
+    mask_ids = set(random.Random(f"{args.seed}:mask").sample(ids, round(args.mask_frac * len(ids))))
 
     from transformers import AutoTokenizer
     enc = Encoder(AutoTokenizer.from_pretrained(A.MODEL))
 
-    rows = []
+    rows, dropped = [], []
     for i in ids:
         item = items[i]
         if {c["name"].split(".")[0] for c in item["label"]["tool_calls"]} & holdout:
             sys.exit(f"{i}: gold gọi app giữ riêng")
+        refs = [c for t in item.get("history", []) if t.get("role") == "assistant" for c in t.get("tool_calls") or []]
+        refs += [{"name": c["arguments"].get("tool_name")} for c in item["label"]["tool_calls"] if c["name"] == A.ASK_TOOL]
+        if not args.keep_holdout_refs and {str(c.get("name")).split(".")[0] for c in refs} & holdout:
+            dropped.append(i)
+            continue
         try:
-            row = build_one(item, catalog, holdout, enc)
+            row = build_one(item, catalog, holdout, enc, asr[i] if i in asr_ids else None,
+                            random.Random(f"{args.seed}:mask:{i}") if i in mask_ids else None)
         except ValueError as e:
             sys.exit(f"{i}: {e}")
         if row["n_tokens"] > args.max_tokens:
@@ -165,12 +325,17 @@ def main():
         "tokens": {"median": statistics.median(n_tok), "p95": n_tok[int(0.95 * (len(n_tok) - 1))], "max": n_tok[-1],
                    "total": sum(n_tok), "train": sum(r["n_train_tokens"] for r in rows)},
         "turns": {"median": statistics.median(r["n_turns"] for r in rows), "max": max(r["n_turns"] for r in rows)},
-        "holdout_apps_removed": sorted(holdout), "max_tokens": args.max_tokens,
+        "holdout_apps_removed": sorted(holdout), "holdout_refs_dropped": len(dropped),
+        "max_tokens": args.max_tokens, "seed": args.seed,
+        "asr": {"file_sha256": hashlib.sha256(Path(args.asr).read_bytes()).hexdigest(), "frac": args.asr_frac,
+                "n": sum(r["asr"] for r in rows)} if args.asr else None,
+        "mask": {"frac": args.mask_frac, "n": sum(r["masked"] for r in rows)},
     }
     out.with_suffix(".meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1) + "\n")
     print(f"{len(rows)} mẫu -> {out} | {json.dumps(meta['kinds'])} | token median {meta['tokens']['median']}, "
           f"p95 {meta['tokens']['p95']}, max {meta['tokens']['max']} | token tính loss {meta['tokens']['train']:,} "
-          f"/ {meta['tokens']['total']:,} | lượt median {meta['turns']['median']}, max {meta['turns']['max']}")
+          f"/ {meta['tokens']['total']:,} | lượt median {meta['turns']['median']}, max {meta['turns']['max']} | "
+          f"ASR {sum(r['asr'] for r in rows)} mẫu, masking {meta['mask']['n']} mẫu | bỏ {len(dropped)} mẫu nhắc app giữ riêng")
 
 
 if __name__ == "__main__":
