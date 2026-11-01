@@ -451,7 +451,7 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [x] Dockerfile: CUDA + vLLM + trọng số mô hình nằm sẵn trong image, đọc `/data`, ghi `result/submission.jsonl` (C) — xong 31/10 (commit 07a6cb4): image `lifemate:sft-v0` có sẵn ASR 2 epoch + SFT v0, bỏ 8,2 GB cache uv; kiểm tra trong container `--network none` đạt (thư viện, GPU, tự nhận split, ASR). LLM 4B chưa chạy được trên GPU 8 GB của máy, để buổi thuê GPU
 - [ ] Script tự nhận tên split từ `/data/*_tools_catalog.json` và chạy được với cả hai kiểu gắn thư mục. `ToolEnv` tìm file theo đường dẫn `<root>/<split>/<split>_environment/<id>/state.json` (đã kiểm trong mã nguồn), nên nếu `/data` chính là thư mục split thì tạo symlink `/tmp/zroot/<split>` → `/data` rồi dùng `root="/tmp/zroot"`. Xác nhận lại với hướng dẫn Docker của BTC (C) — 1/11: thử trong image (--network none, /data chỉ đọc) cả hai kiểu đều tạo được ToolEnv, cùng state\_hash; kiểu /data là thư mục split cần ghi được /tmp
 - [ ] Xác nhận driver NVIDIA và phiên bản CUDA của máy chấm A30 (hỏi BTC hoặc xem hướng dẫn Docker). Ngày 28/10 đã chuyển sang bản CUDA 12.9, chạy được trên driver từ 525.60.13 (xem mục 2); khi thuê GPU, chọn máy có driver cũ (CUDA tối đa 12.2) để thử trường hợp xấu nhất (C)
-- [ ] Giảm kích thước image (khung hiện 26,9 GB chưa kể mô hình) để docker save và upload Drive nhanh hơn (C) — 31/10: bỏ cache uv, thư viện còn 12,4 GB, cộng mô hình 9,6 GB
+- [ ] Giảm kích thước image (khung hiện 26,9 GB chưa kể mô hình) để docker save và upload Drive nhanh hơn (C) — 31/10: bỏ cache uv, thư viện còn 12,4 GB, cộng mô hình 9,6 GB. 1/11: docker save nén gzip ra 14,67 GB (6 phút); thư viện lớn đều cần cho GPU (CUDA 4,4 GB, torch 1,7 GB, vLLM 1,7 GB), các gói bỏ được cộng lại chưa tới 1 GB nên không cắt. Thử tốc độ upload Drive trước 10/11
 - [ ] Chạy `docker run --network none` trên toàn bộ public test, so với file đã nộp (C)
 - [x] Cố định seed, temperature 0; chạy 2 lần ra cùng hash (B, C) — xong 1/11: chạy lại 100 mẫu val cả pipeline (ASR 2 epoch + SFT v0, 75 s) trên Kaggle T4 khác máy, cách 1 ngày: 100/100 cùng tool\_calls và state\_hash. Mẫu sát hạn giờ vẫn có thể khác giữa hai lần vì agent dừng theo thời gian thật
 - [x] Kiểm tra tổng tham số < 6B, LLM < 5B, ngữ cảnh ≤ 16.384 token (B) — xong 31/10 trong image: ASR 0,764B + LLM 4,022B = 4,786B; max\_model\_len=16384 trong lifemate/agent.py
@@ -462,7 +462,7 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 
 ### Giai đoạn 4 — Nộp giải pháp (11–12/11)
 
-- [ ] `docker save` → nén → tạo checksum SHA-256 → upload Google Drive, bật link công khai (C)
+- [ ] `docker save` → nén → tạo checksum SHA-256 → upload Google Drive, bật link công khai (C). Trước khi save: gắn git tag cho commit nộp, ghi image ID và tên mô hình vào CAP\_NHAT, đặt tên file theo phiên bản (vd. lifemate\_v1\_1211.tar.gz, không dùng tên chung), không sửa gì sau lần chạy thử cuối trên GPU thuê; người thứ hai so checksum trước khi gửi form (bài học nộp nhầm file ngày 1/11 và mục 16)
 - [ ] Một người khác tải lại từ link, kiểm checksum và chạy thử (A)
 - [ ] Gửi form “Solution Submission” kèm code train, code suy luận, dữ liệu — mốc G4, 12/11 (C)
 - [ ] 13–16/11 là thời gian đệm; chỉ dùng lượt nộp thứ hai khi có lỗi nghiêm trọng
