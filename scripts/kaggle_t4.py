@@ -198,7 +198,7 @@ def build(args, user: str, kernel_dir: Path) -> str:
     cfg = {"commit": commit, "split": args.split, "ids": args.ids, "script": args.script, "predict_args": args.predict_args.split(),
            "smoke": not args.no_smoke, "smoke_only": args.smoke_only, "gmu": args.gmu,
            "env": dict(kv.split("=", 1) for kv in args.env),
-           "asr_dataset": args.asr_dataset.split("/")[-1] if args.asr_dataset else "",
+           "asr_dataset": (args.asr_dataset or args.asr_kernel or "").split("/")[-1],
            "llm_dataset": args.llm_dataset.split("/")[-1] if args.llm_dataset else ""}
     kernel_dir.mkdir(parents=True, exist_ok=True)
     (kernel_dir / "run.py").write_text(REMOTE.replace("__CFG__", repr(cfg)).replace("__CODE__", base64.b64encode(tar).decode()),
@@ -208,7 +208,7 @@ def build(args, user: str, kernel_dir: Path) -> str:
             "machine_shape": "NvidiaTeslaT4",
             "dataset_sources": [args.dataset] + [d for d in (args.asr_dataset, args.llm_dataset) if d],
             "competition_sources": [],
-            "kernel_sources": [], "model_sources": []}
+            "kernel_sources": [f"{user}/{args.asr_kernel}"] if args.asr_kernel else [], "model_sources": []}
     assert meta["is_private"]  # luật 8
     (kernel_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     return commit
@@ -222,6 +222,8 @@ def main():
     ap.add_argument("--dataset", default="mattmoon31/zac2026-lifemate-data")
     ap.add_argument("--asr-dataset", help="Kaggle Dataset chứa mô hình ASR, đặt LIFEMATE_ASR_MODEL vào đó, "
                     "vd. mattmoon31/zac2026-asr-phowhisper-medium-lora")
+    ap.add_argument("--asr-kernel", help="thay --asr-dataset: lấy mô hình ASR (thư mục có config.json, vd. ft/merged) trong output "
+                    "của kernel này của chính tài khoản, vd. lifemate-asr-ft-medium-tts (kaggle_asr.py --save-merged)")
     ap.add_argument("--llm-dataset", help="Kaggle Dataset chứa LLM đã gộp LoRA, đặt LIFEMATE_LLM vào đó (bỏ tải Qwen gốc), "
                     "vd. phonlm/zac2026-qwen3-4b-sft")
     ap.add_argument("--script", default="scripts/predict.py",
