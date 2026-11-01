@@ -947,3 +947,30 @@ Phần lớn bài học khớp với kế hoạch hiện tại; điểm mới l�
 | Đội RoadBuddy dùng thêm bộ biển báo các năm trước | Luật năm nay cho dùng dữ liệu công khai: xem các bộ tool-calling ở mục 11 (ToolACE, APIGen-MT) để trộn vào dữ liệu SFT | B |
 
 Nguồn: [video Zalo AI Summit 2025 – Việt Nam trong kỷ nguyên AI hóa](https://www.youtube.com/watch?v=eiTLvqpStv4) (kênh Tinh tế) · [VietNamNet 22/12/2025: CtelAI của CMC Telecom vô địch RoadBuddy](https://vietnamnet.vn/zalo-ai-challenge-2025-ky-su-tre-cmc-telecom-gianh-quan-quan-roadbuddy-2474907.html)
+
+## 16. Bài học từ các đội thắng Zalo AI Challenge 2018–2022
+
+Sáu bài chia sẻ của các đội top (Trí gửi ngày 1/11) cùng một ý: chia dữ liệu đúng, dữ liệu sạch và nắm ràng buộc lúc chấm quan trọng hơn mô hình to. Một số mẹo của họ (pseudo-label, dò bảng điểm) trái luật năm nay nên không dùng.
+
+| Bài học (đội, năm) | Việc của đội | Ai |
+| --- | --- | --- |
+| Chia train/val theo thực thể để không lộ (top 6 Liveness 2022: cùng diễn viên ở train, public và private; top 2 chia theo video; top 1 Hum to Song 2021 chia theo bài hát) | Đã giữ riêng 4 app và bỏ 38 mẫu bị lọt. Mới (1/11): train chỉ có 18 hồ sơ người dùng và cả 300 mẫu val dùng lại các hồ sơ đó, nên val chưa đo trường hợp người dùng mới | C |
+| Che thứ mô hình dễ học thuộc (top 6 Liveness che mặt diễn viên khi train) | SFT v2: đổi ngẫu nhiên tên, địa chỉ trong `user_profile` cho một phần mẫu, như function masking đã làm với tên tool | B |
+| Dữ liệu sạch quan trọng hơn mô hình to; nhãn nhiễu làm mô hình kém đi (top 1 Hum to Song 2021, top 5 Lyrics 2022) | Kiểm tra nhãn hỏi lại / làm luôn trong train có theo một quy tắc nhất quán không; có quy tắc thì viết thành luật trong agent (14.2) | B |
+| Khai thác ví dụ khó (hard negative mining, top 1 Legal 2021) | SFT v2: lặp nhiều hơn các mẫu thuộc nhóm lỗi (hỏi hay làm, chọn ID theo điều kiện, tính giờ ở app mới) | B |
+| Biết ràng buộc thời gian quá muộn; private test lớn hơn dự kiến (top 6 Liveness 2022, top 1 Hum to Song 2021) | Agent đã tự quản thời gian từng mẫu; buổi thuê GPU chạy thử mẫu dài nhất và chạy liền nhiều mẫu để xem có chậm dần không | C |
+| Upload Docker lên Drive rất chậm (top 5 Lyrics 2022) | Đo kích thước image sau nén, bỏ gói thừa, thử upload Drive trước 10/11 | C |
+| Nộp nhầm bản có mẹo thay vì bản trong Docker (top 5 Lyrics 2022) | Checklist nộp: tag commit, mã băm image và file, người thứ hai kiểm tra; không thêm mẹo phút chót | C |
+| Bảng public không đáng tin; mẹo hậu xử lý làm tụt điểm (top 5 Lyrics 2022) | Chọn mô hình theo val, nhất là nhóm app chưa thấy, không theo public | Cả đội |
+| fp16 cho nhanh (top 2 và top 6 Liveness 2022) | Đã dùng fp16 | — |
+| Ensemble nhiều mô hình (top 2 và top 6 Liveness 2022, top 1 Legal 2021, top 1 Voice 2018) | Hai LLM vượt 6B. Hai ASR thì vừa (5,55B) nhưng ngày 1/11 thấy WER giảm không làm điểm cả pipeline tăng, nên ưu tiên thấp | A |
+
+Không dùng vì trái luật 4: pseudo-label trên public test (top 6 Liveness), dò bảng điểm để suy ra đáp án public (top 2 Liveness), pretrain trên câu hỏi của public test (top 1 Legal), chỉnh augmentation theo audio của public test.
+
+- [ ] Đổi ngẫu nhiên hồ sơ người dùng trong một phần dữ liệu SFT v2 (B)
+- [ ] Kiểm tra độ nhất quán của nhãn hỏi lại / làm luôn trong train, viết luật nếu có quy tắc (B)
+- [ ] Lặp nhiều hơn các mẫu khó trong SFT v2 (B)
+- [ ] Đo kích thước image sau nén, bỏ gói thừa, thử upload Drive trước 10/11 (C)
+- [ ] Checklist nộp bản cuối: tag commit, mã băm image và file, người thứ hai kiểm tra (C)
+
+Nguồn: bài chia sẻ của các đội (Trí gửi) và repo [tiepvupsu/zalo\_voice](https://github.com/tiepvupsu/zalo_voice) · [vovanphuc/hum2song](https://github.com/vovanphuc/hum2song) · [CuongNN218/zalo\_ltr\_2021](https://github.com/CuongNN218/zalo_ltr_2021) · [VTCC-uTVM/Zalo-AI-Challenge-2022-Liveness-Detection](https://github.com/VTCC-uTVM/Zalo-AI-Challenge-2022-Liveness-Detection) · [littlebeanhp/ZAC2022-LightningConformer](https://github.com/littlebeanhp/ZAC2022-LightningConformer)
