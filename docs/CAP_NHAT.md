@@ -10,9 +10,10 @@ File này ghi những thay đổi của kế hoạch và repo, mục mới nhấ
 |---|---|---|
 | ASR 2 epoch + SFT v0 (nộp lần 2) | **50,76** (59,03 / 38,18) | mốc so sánh |
 | ASR có TTS + SFT v0 | 49,65 (58,71 / 35,88) | so từng mẫu: tốt hơn 26, kém hơn 28; chênh −1,1 ± 3,9 (trong mức nhiễu) |
-| ASR 2 epoch + SFT v1 | đang chạy | kết quả ghi bổ sung khi xong |
+| **ASR 2 epoch + SFT v1** | **50,28 (54,66 / 43,62)** | so từng mẫu với v0: tổng −0,5 ± 3,7 (ngang); seen −4,4 ± 5,1; **unseen +5,4 ± 4,9** (tốt hơn 16 / kém hơn 8) |
 | Transcript đúng + SFT v1 (Phong đo) | 63,02 (67,56 / 56,12) | v0: 63,38 (69,08 / 54,71); unseen +1,4 dù v0 còn lợi từ 38 mẫu lọt |
 
+- **Chọn SFT v1** cho lần nộp 3 (cùng ASR 2 epoch): tổng ngang v0 nhưng nhóm app chưa thấy tăng 5,4 điểm, đúng nhóm quyết định ở private test; v0 còn được lợi từ 38 mẫu lọt nên mức tăng thật có thể lớn hơn. Nhóm app đã thấy giảm 4,4 (chưa chắc chắn): v2 cần giữ phần tăng ở unseen mà không mất ở seen. Public test đang chạy (`lifemate-t4-asr2-sft1-public-tl75`).
 - **ASR có TTS** (chạy lại phần của Huy trên tài khoản mattmoon31, câu khuôn lấy từ `analysis/splits/train_ids_noleak.txt`): WER lượt cuối 11,4% (bản 2 epoch 12,0%); số bị nhận sai giảm khoảng 1/4 nhưng tên riêng không giảm (unseen 26,5% so với 25,2%). Điểm cả pipeline không tăng nên **giữ ASR 2 epoch**. Mô hình có TTS vẫn ở output kernel `mattmoon31/lifemate-asr-ft-medium-tts`.
 - Lần thứ hai WER giảm mà điểm không tăng (lần trước: gợi ý từ vựng). Thứ kéo điểm xuống là tên riêng ở lượt cuối, không phải WER chung.
 - **Kiểm tra tất định:** chạy lại 100 mẫu val (`analysis/splits/val_first100_ids.txt`) trên máy T4 khác: 100/100 trùng `tool_calls` và `state_hash`.
