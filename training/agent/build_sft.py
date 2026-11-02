@@ -17,6 +17,8 @@ train giống hệt lúc suy luận. Đổi prompt trong agent.py thì chạy l�
   trong lịch sử (giống predict.py); nhãn giữ nguyên. Mỗi nửa train_ids do mô hình ASR chỉ học nửa kia nhận dạng, nên có
   lỗi như lúc chạy thật (WER 12,2-12,3%).
 - --mask-frac: function masking (Hammer, arXiv 2410.04587) cho một phần mẫu, xem Masker.
+- --profile-frac: đổi hồ sơ người dùng cho một phần mẫu, xem swap_profile (train chỉ có 20 cụm địa chỉ, 40% mẫu chung một địa chỉ).
+- --repeat-ids: thêm bản sao các mẫu khó (mỗi dòng trong file = một bản sao); mỗi bản sao tự chọn lại ASR / masking / hồ sơ.
 - Bỏ schema của app giữ riêng (holdout_apps.txt) khỏi danh sách tool, để app của val unseen vẫn là app mô hình chưa thấy;
   bỏ luôn 38 mẫu mà lịch sử gọi tool của app giữ riêng hay lệnh hỏi nhắc tool của chúng (v0 còn giữ, --keep-holdout-refs).
 - Mẫu nào dùng ASR, mẫu nào masking: chọn ngẫu nhiên độc lập theo --seed, nên chạy lại (trên máy hay Kaggle) ra cùng file.
@@ -177,6 +179,67 @@ class Masker:
         return out
 
 
+FAKE_CITIES = ["Hải Phòng", "Nha Trang", "Vinh", "Quy Nhơn", "Vũng Tàu", "Đà Lạt", "Thái Nguyên", "Nam Định", "Long Xuyên",
+               "Biên Hòa", "Thanh Hóa", "Hạ Long", "Pleiku", "Rạch Giá", "Tuy Hòa", "Bắc Ninh"]
+FAKE_DISTRICTS = ["Phường Tân An", "Phường Hòa Bình", "Phường An Phú", "Phường Thắng Lợi", "Phường Đông Hải", "Phường Tân Lập",
+                  "Phường Phú Hòa", "Phường Quang Trung"]
+FAKE_STREETS = ["Hai Bà Trưng", "Lý Thái Tổ", "Điện Biên Phủ", "Võ Thị Sáu", "Phan Chu Trinh", "Ngô Quyền", "Hùng Vương",
+                "Lê Thánh Tông", "Tô Hiến Thành", "Nguyễn Thái Học", "Hoàng Diệu", "Yết Kiêu"]
+FAKE_PLACES = ["Tòa nhà Sao Mai", "Công ty Minh Long", "Trường THPT Lê Quý Đôn", "Bệnh viện Hồng Phúc", "Xưởng may Thành Công",
+               "Khách sạn Biển Đông", "Siêu thị Tân Phát", "Văn phòng Đại Việt"]
+FAKE_TITLES = ["Anh", "Chị", "Em", "Cô", "Chú", "Bác", "Ông"]
+FAKE_GIVEN = ["Tâm", "Dũng", "Quyên", "Sơn", "Trang", "Đức", "Yến", "Tùng", "Ngân", "Kiên", "Thư", "Hưng"]
+
+
+def fake_profile(rng: random.Random) -> dict:
+    """Hồ sơ mới ghép từ danh sách viết tay ở trên, không lấy từ dữ liệu test (luật 4)."""
+    city = rng.choice(FAKE_CITIES)
+    return {"name": f"{rng.choice(FAKE_TITLES)} {rng.choice(FAKE_GIVEN)}",
+            "home_address": f"{rng.randint(2, 199)} {rng.choice(FAKE_STREETS)}, {rng.choice(FAKE_DISTRICTS)}, {city}",
+            "work_address": f"{rng.choice(FAKE_PLACES)}, {rng.choice(FAKE_DISTRICTS)}, {city}", "city": city}
+
+
+def profile_pairs(old: dict, new: dict) -> list[tuple[str, str]]:
+    """Cặp (chuỗi cũ, chuỗi mới), dài trước ngắn sau. Ngoài nguyên giá trị còn đổi từng đoạn của địa chỉ, và tên đường bỏ số nhà
+    ("Láng Hạ" trong near của gold). Tên gọi rời ("Nam") không đổi: dễ trùng từ khác (Việt Nam, Nam Từ Liêm)."""
+    pairs = [(old["name"], new["name"]), (old["city"], new["city"])]
+    for key in ("home_address", "work_address"):
+        pairs.append((old[key], new[key]))
+        segs_old = [x.strip() for x in old[key].split(",")]
+        segs_new = [x.strip() for x in new[key].split(",")]
+        for i, seg in enumerate(segs_old):
+            if seg == old["city"]:
+                continue
+            target = segs_new[min(i, len(segs_new) - 1)]
+            pairs.append((seg, target))
+            pairs.append((re.sub(r"^(?:số\s+)?[\d/]+\s+", "", seg), re.sub(r"^\d+\s+", "", target)))
+    # Đoạn quá ngắn dễ khớp nhầm giữa từ khác; tên và thành phố luôn đổi dù ngắn ("Huế")
+    whole = {old["name"].lower(), old["city"].lower()}
+    seen, out = set(), []
+    for a, b in sorted(pairs, key=lambda x: -len(x[0])):
+        if (len(a) >= 4 or a.lower() in whole) and a.lower() not in seen:
+            seen.add(a.lower())
+            out.append((a, b))
+    return out
+
+
+def swap_profile(obj, pairs: list[tuple[str, str]]):
+    """Đổi đồng bộ hồ sơ trong mọi chuỗi của mẫu (context, lời nói, lịch sử, lời gọi và kết quả gold), không phân biệt hoa thường để
+    bắt cả transcript ASR. Nhãn vẫn nhất quán vì cả câu hỏi lẫn đáp án cùng đổi; schema tool không qua hàm này."""
+    pattern = re.compile("|".join(re.escape(a) for a, _ in pairs), re.I)
+    table = {a.lower(): b for a, b in pairs}
+
+    def walk(x):
+        if isinstance(x, str):
+            return pattern.sub(lambda m: table[m.group(0).lower()], x)
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items()}
+        return x
+    return walk(obj)
+
+
 def gold_turns(calls: list[dict], kinds: dict) -> list[list[int]]:
     """Chia chỉ số lời gọi gold thành các lượt assistant: ngắt sau mỗi lệnh đọc."""
     turns, cur = [], []
@@ -255,7 +318,9 @@ def main():
     ap.add_argument("--asr", help="asr_oof_train.jsonl {id, transcript, history, fold}: transcript chia đôi của train_ids")
     ap.add_argument("--asr-frac", type=float, default=0.5, help="tỉ lệ mẫu dùng transcript ASR thay câu gốc (cần --asr)")
     ap.add_argument("--mask-frac", type=float, default=0.0, help="tỉ lệ mẫu function masking (0 = tắt)")
-    ap.add_argument("--seed", type=int, default=2026, help="chọn mẫu ASR / masking và tên giả")
+    ap.add_argument("--profile-frac", type=float, default=0.0, help="tỉ lệ mẫu đổi hồ sơ người dùng (0 = tắt)")
+    ap.add_argument("--repeat-ids", help="file id mẫu khó, mỗi dòng thêm một bản sao; id phải thuộc --ids")
+    ap.add_argument("--seed", type=int, default=2026, help="chọn mẫu ASR / masking / hồ sơ và tên giả")
     ap.add_argument("--keep-holdout-refs", action="store_true",
                     help="giữ 38 mẫu có lời gọi tool của app giữ riêng trong lịch sử hoặc trong tool_name của lệnh hỏi "
                          "(schema đã bỏ nhưng tên tool và kết quả vẫn vào prompt); mặc định bỏ, giữ để dựng lại đúng v0")
@@ -281,27 +346,49 @@ def main():
     # Chọn đúng round(frac × n) mẫu, độc lập giữa ASR và masking; Random(str) không phụ thuộc PYTHONHASHSEED
     asr_ids = set(random.Random(f"{args.seed}:asr").sample(ids, round(args.asr_frac * len(ids)))) if asr else set()
     mask_ids = set(random.Random(f"{args.seed}:mask").sample(ids, round(args.mask_frac * len(ids))))
+    profile_ids = set(random.Random(f"{args.seed}:profile").sample(ids, round(args.profile_frac * len(ids))))
+    extra = read_ids(args.repeat_ids) if args.repeat_ids else []
+    if set(extra) - set(ids):
+        sys.exit(f"--repeat-ids có {len(set(extra) - set(ids))} id ngoài --ids")
+    copies, plan = {}, [(i, 0) for i in ids]
+    for i in extra:
+        copies[i] = copies.get(i, 0) + 1
+        plan.append((i, copies[i]))
 
     from transformers import AutoTokenizer
     enc = Encoder(AutoTokenizer.from_pretrained(A.MODEL))
 
     rows, dropped = [], []
-    for i in ids:
+    for i, copy in plan:
         item = items[i]
         if {c["name"].split(".")[0] for c in item["label"]["tool_calls"]} & holdout:
             sys.exit(f"{i}: gold gọi app giữ riêng")
         refs = [c for t in item.get("history", []) if t.get("role") == "assistant" for c in t.get("tool_calls") or []]
         refs += [{"name": c["arguments"].get("tool_name")} for c in item["label"]["tool_calls"] if c["name"] == A.ASK_TOOL]
         if not args.keep_holdout_refs and {str(c.get("name")).split(".")[0] for c in refs} & holdout:
-            dropped.append(i)
+            if copy == 0:
+                dropped.append(i)
             continue
+        # Bản gốc theo danh sách đã chọn ở trên (đúng round(frac × n) mẫu); bản sao tự gieo lại theo cùng tỉ lệ
+        pick = random.Random(f"{args.seed}:copy:{i}:{copy}")
+        use_asr = i in asr_ids if copy == 0 else bool(asr) and pick.random() < args.asr_frac
+        use_mask = i in mask_ids if copy == 0 else pick.random() < args.mask_frac
+        use_profile = i in profile_ids if copy == 0 else pick.random() < args.profile_frac
+        asr_row = asr[i] if use_asr else None
+        if use_profile:
+            pairs = profile_pairs(item["context"]["user_profile"], fake_profile(random.Random(f"{args.seed}:profile:{i}:{copy}")))
+            item = swap_profile(item, pairs)
+            asr_row = swap_profile(asr_row, pairs) if asr_row else None
+        suffix = f":{copy}" if copy else ""  # bản gốc giữ đúng hạt giống cũ để tắt tùy chọn thì ra đúng file v1
         try:
-            row = build_one(item, catalog, holdout, enc, asr[i] if i in asr_ids else None,
-                            random.Random(f"{args.seed}:mask:{i}") if i in mask_ids else None)
+            row = build_one(item, catalog, holdout, enc, asr_row,
+                            random.Random(f"{args.seed}:mask:{i}{suffix}") if use_mask else None)
         except ValueError as e:
             sys.exit(f"{i}: {e}")
         if row["n_tokens"] > args.max_tokens:
             sys.exit(f"{i}: {row['n_tokens']} token > --max-tokens {args.max_tokens}")
+        if args.profile_frac or args.repeat_ids:
+            row.update(profile=use_profile, copy=copy)
         rows.append(row)
 
     out = Path(args.out)
@@ -330,6 +417,9 @@ def main():
         "asr": {"file_sha256": hashlib.sha256(Path(args.asr).read_bytes()).hexdigest(), "frac": args.asr_frac,
                 "n": sum(r["asr"] for r in rows)} if args.asr else None,
         "mask": {"frac": args.mask_frac, "n": sum(r["masked"] for r in rows)},
+        **({"profile": {"frac": args.profile_frac, "n": sum(r.get("profile", False) for r in rows)},
+            "repeat": {"file": args.repeat_ids, "n": sum(r.get("copy", 0) > 0 for r in rows)}}
+           if args.profile_frac or args.repeat_ids else {}),
     }
     out.with_suffix(".meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1) + "\n")
     print(f"{len(rows)} mẫu -> {out} | {json.dumps(meta['kinds'])} | token median {meta['tokens']['median']}, "
