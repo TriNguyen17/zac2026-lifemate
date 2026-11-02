@@ -2,6 +2,20 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 02/11/2026 (tối) — lịch tới G2 (6/11)
+
+Tình hình: v0 và v1 ngang nhau cả val (50,76 / 50,28) lẫn public (47,06 / 45,91); v1 hơn khoảng 5 điểm ở app mới nhưng kém khoảng 4 điểm ở app quen. Chưa chốt bản nào cho Docker. Huy quay lại ngày 3/11.
+
+| Ngày | Phong | Huy | Trí + Claude |
+|---|---|---|---|
+| 2/11 tối – 3/11 sáng | Phân tích vì sao v1 kém ở app quen (dataset `mattmoon31/zac2026-val-pipeline-outputs`); PR luật chặn (14.2) kèm số đo gold 75 s | | Gửi câu hỏi cho BTC; các việc quản trị còn treo |
+| 3/11 | Đề xuất v2 (đổi ngẫu nhiên hồ sơ người dùng, lặp mẫu khó, chỉnh tỉ lệ masking / transcript ASR theo kết quả phân tích), chốt với Trí, **bắt đầu train chậm nhất tối 3/11** | Đọc CAP_NHAT 31/10–02/11 (Claude bên Trí làm thay phần ASR từ 31/10); nhận việc mới | Buổi Zoom với BTC: ghi câu trả lời; Claude đo cả pipeline cho PR luật chặn |
+| 4/11 | Có v2, gửi điểm gold | Cùng Trí chạy thử Docker trên GPU thuê | Thuê GPU Ampere: chạy image trên val, đo thời gian thật, chạy 2 lần so hash; Claude đo cả pipeline v2 |
+| 5/11 | | | Chọn v0 / v1 / v2 + luật chặn theo val (nhất là unseen) và 1 lượt public; build image cuối |
+| **6/11** | **G2: đóng băng tính năng**, sau đó chỉ sửa lỗi | | |
+
+Không train v2 nếu tới tối 3/11 chưa có phân tích: khi đó chọn giữa v0 và v1 (+ luật chặn) và dồn sức cho Docker.
+
 ## 01/11/2026 (chiều) — ASR có TTS không tăng điểm, SFT v1 ngang v0 trên transcript đúng, việc mới cho Phong
 
 ### Số đo (300 mẫu val, Kaggle T4, `--time-limit 75`)
