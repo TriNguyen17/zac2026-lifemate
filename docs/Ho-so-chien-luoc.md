@@ -272,6 +272,14 @@ Mô hình dùng cho LifeMate phải được công bố trước **26/10/2026**.
 
 Trong lúc BTC chưa trả lời các câu hỏi dưới đây, cả đội dùng cột giữa; khi BTC trả lời, Trí sửa bảng này và cập nhật `docs/`. Bộ thư viện này đã chạy trọn public test trên Kaggle T4 ngày 28/10 (số đo ở mục 7).
 
+**BTC trả lời email (20:36 ngày 2/11):**
+
+- Hướng dẫn Docker chi tiết sẽ có trong tuần đầu tháng 11. Base image dự kiến: `nvidia/cuda:13.2.0-devel-ubuntu22.04`, nên máy chấm hỗ trợ CUDA 13.2 (bản cu129 của đội chạy được) và thư viện CUDA của NVIDIA được chấp nhận trong thực tế.
+- Dữ liệu chấm nằm ở `/data/private_test/...`, ROOT=`/data` (kiểu `/data` chứa thư mục split, đã thử trong image ngày 1/11).
+- 30 giây là thời gian xử lý một mẫu, gồm tiền xử lý và ASR, không tính nạp mô hình và warmup. `predict.py` đã tính giờ từ trước bước ASR và nạp mô hình trước vòng lặp.
+- Đánh giá chất lượng thì chạy theo lô được, nhưng trong Docker thời gian đo từng mẫu độc lập.
+- Docker image dự kiến dưới 25 GB. Image hiện tại (base python:3.11-slim): khoảng 22,6 GB chưa nén, 14,7 GB nén; nếu bắt buộc dùng base CUDA devel (3,6 GB nén) thì khoảng 18 GB nén nhưng khoảng 30 GB chưa nén. Đã hỏi lại BTC: base image có bắt buộc không, 25 GB tính trước hay sau khi nén.
+
 | Điều chưa rõ | Đội dùng tạm | Vì sao an toàn |
 | --- | --- | --- |
 | Driver NVIDIA và CUDA của máy chấm | torch 2.13.0, torchvision, torchaudio, torchcodec và vLLM 0.32.0 đều bản CUDA 12.9; image dựng từ `python:3.11-slim` | CUDA 12.x chạy trên mọi driver từ 525.60.13 nhờ tương thích phiên bản phụ; CUDA 13 cần driver từ 580. Repo ZAC 2025 [road-buddy](https://github.com/0Nguyen0Cong0Tuan0/road-buddy) (cũng A30, 30 giây/mẫu) ghi “CUDA 12.1+”. Triton biên dịch kernel cho A30 và T4 bằng ptxas 12.8. Image gốc `nvidia/cuda` bản 12.9 sẽ từ chối khởi động trên driver cũ hơn |

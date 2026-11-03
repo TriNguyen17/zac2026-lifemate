@@ -2,6 +2,16 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 03/11/2026 (sáng) — BTC trả lời, luật chặn đo cả pipeline
+
+**BTC trả lời email (20:36 ngày 2/11)** (chi tiết: Hồ sơ mục 2):
+- Hướng dẫn Docker chi tiết có trong tuần đầu tháng 11; base image dự kiến `nvidia/cuda:13.2.0-devel-ubuntu22.04` (máy chấm hỗ trợ CUDA 13.2, bản cu129 của đội chạy được).
+- Dữ liệu chấm ở `/data/private_test/...`, ROOT=`/data`: đúng kiểu `predict.py` đã thử trong image.
+- 30 giây/mẫu gồm tiền xử lý và ASR, không tính nạp mô hình và warmup; thời gian đo từng mẫu độc lập.
+- Image dự kiến dưới 25 GB. Image hiện tại 22,6 GB chưa nén / 14,7 GB nén; nếu bắt buộc base CUDA devel thì khoảng 30 GB chưa nén. Trí hỏi lại BTC: base có bắt buộc không, 25 GB tính trước hay sau khi nén.
+
+**Luật chặn (PR #10) trên cả pipeline** (val, 75 s, ASR 2 epoch + SFT v1): 50,28 → **50,86** (seen 55,21 / unseen 44,23), +0,58 ± 0,81; 4 mẫu đổi lời gọi, tốt hơn 2, không mẫu nào kém. Đề xuất merge, tắt `BLOCK_ASK_ID_NO_READ` (+0,00 trên gold).
+
 ## 02/11/2026 (tối) — lịch tới G2 (6/11)
 
 Tình hình: v0 và v1 ngang nhau cả val (50,76 / 50,28) lẫn public (47,06 / 45,91); v1 hơn khoảng 5 điểm ở app mới nhưng kém khoảng 4 điểm ở app quen. Chưa chốt bản nào cho Docker. Huy quay lại ngày 3/11.
