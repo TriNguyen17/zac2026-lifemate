@@ -19,17 +19,37 @@ Mọi lần đo ở `analysis/runs.csv`.
 
 1. **ASR** (`lifemate/asr.py`): PhoWhisper-medium đã gộp LoRA, fp16, greedy (`num_beams=1`, `do_sample=False`,
    `temperature=0`). Nhận dạng audio lượt cuối và audio các lượt user trong lịch sử trong một lần gọi.
-2. **Agent** (`lifemate/agent.py`): Qwen3-4B-Instruct-2507 đã gộp LoRA SFT, chạy bằng vLLM (fp16, greedy, `seed=2026`,
+2. **Agent** (`lifemate/agent.py`): Qwen3-4B-Instruct-2507 đã gộp LoRA SFT v1, chạy bằng vLLM (fp16, greedy, `seed=2026`,
    `max_model_len=16384`, prefix cache). Prompt: system prompt cố định, schema của `sys.ask_missing_info` và các tool thuộc app
    đã cài, lịch sử hội thoại kèm `tool_results` (nén dần khi prompt quá dài), câu nói lượt cuối. Vòng lặp tối đa 8 lượt sinh:
    LLM đề xuất lời gọi → `env.validate` (sai thì cho sửa một lần) → luật chặn → `env.call` → đưa kết quả lại cho LLM. Dừng
-   khi LLM trả lời "XONG", ngay sau `sys.ask_missing_info`, khi hết giờ, hoặc khi lời gọi vẫn sai schema sau lần sửa. Luật
-   chặn quyết định trước `env.call` (lời gọi bị chặn không vào ToolEnv): không gọi lại lệnh đọc đã có kết quả trong lịch sử
-   hay trong mẫu; sau một lệnh đọc thì ngắt lượt để LLM xem kết quả rồi mới dùng ID.
+   khi LLM trả lời "XONG", ngay sau `sys.ask_missing_info`, khi hết giờ, khi lời gọi vẫn sai schema sau lần sửa, hoặc khi luật
+   chặn yêu cầu dừng (bảng ở mục Luật chặn). Luật chặn quyết định trước `env.call` nên lời gọi bị chặn không vào ToolEnv.
 3. **Thời gian**: mỗi mẫu có hạn 25 giây (BTC cho 30). `warmup()` đo tốc độ prefill và sinh trên chính GPU đang chạy; trước
    mỗi lượt sinh, agent ước thời gian (nhân hệ số an toàn 1,05) và dừng nếu không kịp.
 4. **File nộp** (`scripts/predict.py`): mỗi mẫu đúng một `ToolEnv`; `tool_calls` lấy nguyên từ `env.get_tool_calls()`,
    `state_hash` từ `env.get_state_hash()`. Mẫu lỗi vẫn được ghi một dòng.
+
+## Luật chặn
+
+Các luật đang bật trong bản cuối, mỗi luật là một cờ ở đầu `lifemate/agent.py`:
+
+| Cờ | Áp dụng khi | Xử lý |
+|---|---|---|
+| `BLOCK_AFTER_ASK` | vừa gọi `sys.ask_missing_info` | dừng mẫu, lời hỏi luôn là lời gọi cuối |
+| `BLOCK_READ_IN_HISTORY` | lệnh đọc đã có kết quả trong lịch sử | không gọi, báo LLM dùng lại kết quả |
+| `BLOCK_DUPLICATE_READ` | lệnh đọc trùng với lệnh đã gọi trong mẫu | không gọi, báo LLM dùng lại kết quả |
+| `STOP_AFTER_READ_IN_BATCH` | LLM đề xuất nhiều lời gọi trong một lượt | sau lệnh đọc thì ngắt lượt, để LLM xem kết quả rồi mới dùng ID |
+| `BLOCK_PAST_TIME` | lệnh đặt lịch có thời gian đã qua, chỉ xét 12 cặp (tool, tham số) đã thấy trong train | dừng mẫu |
+| `BLOCK_ASK_BAD_PARAM` | lời hỏi về tham số không có trong schema của tool | không gọi, báo LLM |
+| `BLOCK_SAVE_NO_KEYWORD` | `news.save`, `maps.save_place` mà người dùng không nói "lưu" (hoặc "luôn" ở lượt cuối, vì ASR hay nghe nhầm) | không gọi, báo LLM |
+
+Với hai luật `BLOCK_ASK_BAD_PARAM` và `BLOCK_SAVE_NO_KEYWORD`, nếu LLM đã được báo mà vẫn đề xuất lời gọi bị chặn thì dừng mẫu.
+
+Ba luật `BLOCK_PAST_TIME`, `BLOCK_ASK_BAD_PARAM`, `BLOCK_SAVE_NO_KEYWORD` được kiểm trên nhãn train: không lời gọi gold nào của
+`train_ids` hay val vi phạm (`analysis/block_rule_counts.py`). Cả pipeline trên val, giới hạn 75 giây: 50,28 → 50,86
+(+0,58 ± 0,81). Số này có phần lạc quan vì ý tưởng luật đến từ việc xem lỗi trên val. Luật thứ tư `BLOCK_ASK_ID_NO_READ` còn code
+nhưng đang tắt, vì không tăng điểm (+0,00 trên transcript đúng). Test không cần GPU: `analysis/test_block_rules.py`.
 
 ## Mô hình
 
@@ -40,7 +60,7 @@ Mọi lần đo ở `analysis/runs.csv`.
 | **Cả hệ** | | | **4,786B** | LLM < 5B, cả hệ < 6B (luật 6) |
 
 Cả hai mô hình gốc công bố trước 26/10/2026. Bản đã fine-tune nằm ở repo Hugging Face private của đội
-(`zac2026-lifemate/asr-phowhisper-medium-lora`, `zac2026-lifemate/agent-qwen3-4b-sft-v0`).
+(`zac2026-lifemate/asr-phowhisper-medium-lora`, `zac2026-lifemate/agent-qwen3-4b-sft-v1`).
 
 ## Dữ liệu train
 
@@ -50,7 +70,8 @@ Cả hai mô hình gốc công bố trước 26/10/2026. Bản đã fine-tune n�
   cho ASR từ nay bỏ (`train_ids_noleak.txt`, 1.207 mẫu), còn mô hình ASR đang dùng (2 epoch) vẫn học đủ `train_ids`.
 - Không dùng public/private test để train hay tinh chỉnh (luật 4).
 - Dữ liệu SFT agent (`training/agent/build_sft.py`): mỗi mẫu thành một hội thoại nhiều lượt dựng bằng đúng hàm dựng prompt của
-  `lifemate/agent.py`, với lời gọi và kết quả tool gold; loss chỉ tính trên các lượt trả lời yêu cầu cuối. v1 thêm hai thứ:
+  `lifemate/agent.py`, với lời gọi và kết quả tool gold; loss chỉ tính trên các lượt trả lời yêu cầu cuối. **Bản dùng là v1**
+  (1.207 mẫu), so với v0 có thêm hai thứ:
   50% mẫu dùng transcript chia đôi (dưới đây) thay câu gốc, cả lượt cuối lẫn lịch sử; 30% mẫu function masking (đổi tên tool
   và tên tham số có mô tả thành chuỗi ngẫu nhiên, giữ nguyên mô tả, để mô hình đọc mô tả khi gặp app lạ).
 - Dữ liệu tổng hợp chỉ dùng lúc phát triển (luật 5):
@@ -58,6 +79,10 @@ Cả hai mô hình gốc công bố trước 26/10/2026. Bản đã fine-tune n�
     VieNeu-TTS-v3-Turbo (Apache-2.0).
   - Transcript "chia đôi" cho SFT: mỗi nửa `train_ids` do ASR chỉ học nửa kia nhận dạng, để agent học trên transcript có
     lỗi ASR thật.
+- **SFT v2 đã thử nhưng không dùng:** v1 thêm 204 dòng lặp (mẫu có điều kiện số dư ×2, mẫu chỉ đọc ×1), tổng 1.411 dòng. So với v1,
+  cùng luật chặn, giới hạn 75 giây (tổng, app đã thấy / app chưa thấy): transcript đúng 62,03 (65,56 / 56,66) so với 64,33
+  (69,22 / 56,89); cả pipeline 50,19 (56,59 / 40,47) so với 50,86 (55,21 / 44,23). v2 không cao hơn và kém ở app chưa thấy nên
+  đội dừng ở v1. Code dựng dữ liệu v2 chỉ nằm ở nhánh `phong/sft-v2-data`, không có trong `main` và image.
 
 ## Train lại
 
@@ -75,6 +100,28 @@ uv run python training/agent/kaggle_sft.py --asr-dataset mattmoon31/zac2026-asr-
     --build-args "--asr-frac 0.5 --mask-frac 0.3" --train-args "--epochs 2" --save-merged --eval-args "--time-limit 75" \
     --slug lifemate-agent-sft-v1                                                                                  # v1
 ```
+
+### SFT v1 không cần Kaggle
+
+Cần GPU NVIDIA (đỉnh 4,7 GB trên T4 với QLoRA 4-bit), trình biên dịch C, tập train của BTC, và mạng để cài thư viện và tải
+`Qwen/Qwen3-4B-Instruct-2507`. Transcript chia đôi có sẵn trong image ở `training_data/asr_oof_train.jsonl`
+(sha256 `44ed0364…`).
+
+```bash
+# Môi trường riêng: nhóm agent (Unsloth) xung đột với nhóm infer của suy luận, nên không sync đè .venv
+UV_PROJECT_ENVIRONMENT=.venv-train uv sync --frozen --extra agent
+D=<thư mục chứa train/ của BTC>
+# Dựng dữ liệu bằng prompt của lifemate/agent.py: 1.207 mẫu, sha256 của train.jsonl là 0cc6e2bc…
+.venv-train/bin/python training/agent/build_sft.py --data $D/train --out outputs/sft/v1/train.jsonl \
+    --asr training_data/asr_oof_train.jsonl --asr-frac 0.5 --mask-frac 0.3
+# QLoRA 2 epoch, rồi gộp vào Qwen fp16 gốc trên CPU; mô hình ra ở outputs/ft/agent-sft-v1/merged
+.venv-train/bin/python training/agent/sft_lora.py --data outputs/sft/v1/train.jsonl --out outputs/ft/agent-sft-v1 --epochs 2
+```
+
+- Tham số mặc định của `sft_lora.py` là bộ đã dùng: r 16, alpha 32, lr 2e-4, tích lũy 16 câu/bước, chuỗi tối đa 10.240 token, seed 2026.
+- Mô hình đang dùng được train trên Kaggle T4 bằng đúng hai script này qua `training/agent/kaggle_sft.py`: 144 bước, khoảng
+  8,1 giờ, `eval_loss` cuối 0,0531 trên 60 dòng giữ lại, mô hình gộp 4.022.468.096 tham số.
+- Nếu đổi `lifemate/agent.py`, `sft_lora.py` sẽ dừng và yêu cầu chạy lại `build_sft.py`, để dữ liệu luôn khớp prompt lúc suy luận.
 
 ## Chạy
 
