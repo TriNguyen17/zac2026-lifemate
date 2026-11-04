@@ -90,8 +90,8 @@ uv run python analysis/scorer.py --root $D --submission outputs/val.jsonl --ids 
 Docker (trọng số đặt trong `../models/`, xem đầu `Dockerfile`):
 
 ```bash
-docker build --build-context models=../models -t lifemate:sft-v0 .
-docker run --rm --network none --gpus all -v <thư mục private_test>:/data:ro -v $(pwd)/result:/app/result lifemate:sft-v0
+docker build --build-context models=../models -t lifemate:v1 .
+docker run --rm --network none --gpus all -v <thư mục chứa private_test/>:/data:ro -v $(pwd)/result:/app/result lifemate:v1
 ```
 
 - Lệnh mặc định đọc `/data`, ghi `result/submission.jsonl`. `/data` là thư mục split (chứa `<split>_tools_catalog.json`) hoặc
