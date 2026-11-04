@@ -310,8 +310,11 @@ def main():
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    def git(*a):  # trên Kaggle code không kèm .git: trả về chuỗi rỗng
-        return subprocess.run(["git", *a], cwd=REPO, capture_output=True, text=True).stdout.strip()
+    def git(*a):  # Kaggle không kèm .git, image Docker không cài git: cả hai trường hợp trả về chuỗi rỗng
+        try:
+            return subprocess.run(["git", *a], cwd=REPO, capture_output=True, text=True).stdout.strip()
+        except OSError:
+            return ""
 
     agent_py = (REPO / "lifemate/agent.py").read_bytes()
 
