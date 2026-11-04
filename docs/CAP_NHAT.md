@@ -2,6 +2,25 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 05/11/2026 — chốt bản cuối; bàn giao phần ASR cho Huy
+
+**Bản cuối (chốt 5/11): ASR 2 epoch + SFT v1 + luật chặn (PR #10 đã merge).** Cả pipeline trên val: 50,86 (seen 55,21 / unseen 44,23), cao nhất cả tổng lẫn nhóm app mới. SFT v2 không hơn (50,19; unseen 40,47) nên dừng ở v1. Mô hình v1: HF private `zac2026-lifemate/agent-qwen3-4b-sft-v1`. Image `lifemate:v1` có thêm code train, `analysis/`, dữ liệu tự sinh (theo yêu cầu BTC ở buổi Zoom 3/11). Từ 6/11 (G2) chỉ sửa lỗi.
+
+### Bàn giao ASR (Claude bên Trí làm thay Huy 31/10–3/11)
+
+- **ASR dùng cho bản cuối: PhoWhisper-medium + LoRA 2 epoch** (WER val lượt cuối 12,0%), không đổi.
+- **PR #7 (`huy/asr-tts`) đã merge** 1/11 (`980967e`): giữ toàn bộ phần TTS của Huy; gỡ xung đột bằng một bản `--eval-ids`, bỏ `train_half_a/b.txt`, dùng `analysis/splits/oof_fold_a/b.txt`.
+- **ASR có TTS** (chạy lại phần của Huy trên tài khoản mattmoon31, câu khuôn từ `train_ids_noleak.txt`, kernel `lifemate-asr-tts` và `lifemate-asr-ft-medium-tts`): WER 11,4%, chữ số sai giảm khoảng 1/4 nhưng tên riêng không giảm; cả pipeline 49,65 so với 50,76 (trong mức nhiễu) nên không dùng.
+- **Transcript chia đôi cho SFT v1:** mỗi nửa `train_ids` do LoRA học nửa kia nhận dạng (WER 12,2–12,3%), Kaggle Dataset `mattmoon31/zac2026-asr-oof-transcripts`.
+- **Lỗi ASR trên val:** tên riêng ở app chưa thấy sai 25% (app quen 13%); lỗi ở lượt cuối kéo điểm xuống, lỗi ở lịch sử gần như không. Hai lần WER giảm mà điểm không tăng (gợi ý từ vựng, TTS): thước đo chốt vẫn là điểm cả pipeline.
+- Huy làm tiếp: `git switch main && git pull`.
+
+### Việc của Huy (5/11 → 10/11)
+
+1. **Đọc các mục CAP_NHAT từ 31/10** và Hồ sơ mục 16–17 (bài học ZAC các năm, buổi Zoom với BTC).
+2. **Viết phần ASR trong `README.md`** để BTC tái tạo được bước train (BTC yêu cầu image chứa code và tài liệu đủ để tái tạo cả train lẫn suy luận): dữ liệu và cách chia (`train_ids`), cấu hình LoRA, lệnh `training/asr/kaggle_asr.py` ra đúng mô hình 2 epoch, cách gộp LoRA, WER; cách tạo transcript chia đôi; ghi rõ TTS đã thử nhưng không dùng. Mở PR.
+3. **Chạy thử Docker trên GPU thuê cùng Trí** (nếu Trí duyệt thuê; máy chấm là A30 hoặc RTX 5090): build image trên máy thuê từ repo và mô hình HF, chạy val và public, đo thời gian thật từng mẫu (mẫu chậm nhất phải dưới 30 s ở giới hạn 25 s), chạy 2 lần so hash. Claude viết sẵn hướng dẫn và script khi Trí chốt nơi thuê.
+
 ## 04/11/2026 (tối) — buổi Zoom với BTC (3/11): image phải chứa cả code train và dữ liệu tự sinh
 
 Chi tiết: Hồ sơ mục 17. Những điểm đổi việc của đội:
