@@ -982,3 +982,22 @@ Không dùng vì trái luật 4: pseudo-label trên public test (top 6 Liveness)
 - [ ] Checklist nộp bản cuối: tag commit, mã băm image và file, người thứ hai kiểm tra (C)
 
 Nguồn: bài chia sẻ của các đội (Trí gửi) và repo [tiepvupsu/zalo\_voice](https://github.com/tiepvupsu/zalo_voice) · [vovanphuc/hum2song](https://github.com/vovanphuc/hum2song) · [CuongNN218/zalo\_ltr\_2021](https://github.com/CuongNN218/zalo_ltr_2021) · [VTCC-uTVM/Zalo-AI-Challenge-2022-Liveness-Detection](https://github.com/VTCC-uTVM/Zalo-AI-Challenge-2022-Liveness-Detection) · [littlebeanhp/ZAC2022-LightningConformer](https://github.com/littlebeanhp/ZAC2022-LightningConformer)
+
+## 17. Buổi hỏi đáp với BTC (Zoom 15:00–16:30 ngày 3/11)
+
+BTC xác nhận hạn nộp Docker là 23:59 ngày 16/11 và yêu cầu image chứa cả code train lẫn dữ liệu tự sinh; câu trả lời được lấy từ slide và bản nhận dạng giọng nói của video ghi lại (PhoWhisper, có thể sai vài từ).
+
+| Chủ đề | BTC nói | Ảnh hưởng tới đội |
+| --- | --- | --- |
+| Mốc thời gian | Nộp Docker (link Drive công khai + checksum) tới 23:59 ngày 16/11, tối đa 2 lần, chấm bản cuối; khóa danh sách thành viên từ 0:00 ngày 16/11; private test (khoảng 700 mẫu) công bố 9:00 ngày 20/11, nộp kết quả tới 23:59 ngày 23/11; top 2 ngày 2/12, kết quả cuối 12/12 | Khớp kế hoạch (nộp 12/11, đệm tới 16/11) |
+| Máy chấm | 1 A30 hoặc 1 RTX 5090, Xeon Gold 6442Y 16 nhân, RAM 64 GB; hoàn toàn offline | RTX 5090 nhanh hơn A30 nhiều; agent đo tốc độ trong warmup nên tự thích nghi |
+| Nội dung image | Image phải chứa toàn bộ mã nguồn và tài liệu để tái tạo cả train lẫn suy luận, kèm checkpoint đã fine-tune và mọi dữ liệu đội tự sinh hay xử lý để train; không bắt buộc công khai checkpoint trên HF/GitHub | Phải thêm `training/`, `analysis/splits`, tài liệu và dữ liệu tự sinh (transcript chia đôi, danh sách mẫu lặp, câu TTS nếu dùng) vào image |
+| Dữ liệu public test | Không dùng dưới bất kỳ hình thức nào để train, kể cả dùng schema trong `public_test_tools_catalog.json` hay `public_test/zaic_tools` để sinh dữ liệu tổng hợp | Đúng cách đội đang làm (luật 4) |
+| Dữ liệu train | Được dùng trạng thái app của tập train (kể cả đọc `train_environment`) làm điểm xuất phát để sinh mẫu mới; được dùng mô hình lớn hoặc API bên ngoài để sinh dữ liệu hay chưng cất, miễn nộp dữ liệu và cách tạo | Mở ra hướng sinh mẫu cho app giả lập từ trạng thái train (chỉ lúc train; code suy luận vẫn không đọc `_environment`) |
+| Giới hạn 30 giây | Tính từ lúc nhận input, gồm ASR cả audio lịch sử, tới lúc có kết quả; nạp mô hình và warmup một lần trước, không tính | Đúng cách `predict.py` tính giờ |
+| Cách chấm | Lời gọi đọc và lời gọi thất bại đều tính vào F1; tham số tùy chọn đúng thì vẫn được điểm tối đa, sai giá trị thì sai; `sys.ask_missing_info` chấm theo tên tool và danh sách tham số, hỏi thừa hay thiếu đều bị trừ; gọi tiếp sau khi hỏi sẽ sinh thêm lời gọi | Lệnh đọc thừa và lệnh bị từ chối đều trừ điểm: giữ các luật chặn đọc trùng và dừng sau khi hỏi |
+| Tham số | Tính mọi thành phần kể cả LoRA (nhiều LoRA thì cộng lại), MoE tính toàn bộ, lượng tử hóa vẫn tính theo số gốc | LoRA đã gộp nên cả hệ vẫn 4,786B |
+| Tất định | LifeMate: seed cố định, greedy; chạy lại mà khác thì điểm là trung bình 5 lần | Đã kiểm 100/100 mẫu trùng hash |
+| Giấy phép | Yêu cầu giấy phép OSI cho cả trọng số mô hình lẫn mã nguồn; tài nguyên khác phải xin phép bằng văn bản trước 16/11 | Hai mô hình gốc đạt (BSD-3, Apache-2.0) |
+| Private test | `zaic_tools` của private test sẽ không còn `get_state` và các hàm tương tự, chỉ truy cập qua hàm của môi trường | Đội không dùng các hàm này |
+| Thử Docker trước hạn | BTC đang dựng môi trường để các đội tự kiểm tra Docker trước hạn; hướng dẫn đóng gói công bố trong tuần | Dùng môi trường này khi có, bên cạnh GPU thuê |

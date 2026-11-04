@@ -2,6 +2,15 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 04/11/2026 (tối) — buổi Zoom với BTC (3/11): image phải chứa cả code train và dữ liệu tự sinh
+
+Chi tiết: Hồ sơ mục 17. Những điểm đổi việc của đội:
+- **Image Docker phải chứa toàn bộ mã nguồn và tài liệu để tái tạo cả train lẫn suy luận**, kèm checkpoint đã fine-tune và mọi dữ liệu đội tự sinh hay xử lý để train (transcript chia đôi, danh sách mẫu lặp, câu TTS nếu dùng). Trí + Claude sửa Dockerfile.
+- **Không dùng public test dưới bất kỳ hình thức nào**, kể cả schema trong `public_test_tools_catalog.json` hay `public_test/zaic_tools` để sinh dữ liệu.
+- **Được dùng trạng thái app của tập train** (kể cả `train_environment`) làm điểm xuất phát để sinh mẫu mới, và được dùng mô hình lớn hay API để sinh dữ liệu, miễn nộp dữ liệu và cách tạo. Chỉ áp dụng lúc train; code suy luận vẫn không đọc `_environment` (luật 1).
+- **Chấm điểm:** lời gọi đọc và lời gọi thất bại đều tính vào F1, nên đọc thừa hay gọi bị từ chối đều mất điểm; `sys.ask_missing_info` chấm theo tên tool và danh sách tham số.
+- Máy chấm: 1 A30 hoặc 1 RTX 5090. Hạn nộp Docker 23:59 ngày 16/11, tối đa 2 lần, chấm bản cuối; khóa danh sách thành viên từ 0:00 ngày 16/11. BTC đang dựng môi trường để các đội tự thử Docker trước hạn.
+
 ## 03/11/2026 (sáng) — BTC trả lời, luật chặn đo cả pipeline
 
 **BTC trả lời email (20:36 ngày 2/11)** (chi tiết: Hồ sơ mục 2):
