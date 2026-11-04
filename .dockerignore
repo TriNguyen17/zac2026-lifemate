@@ -1,9 +1,10 @@
-# Không đưa dữ liệu thi, kết quả, môi trường local hay code phân tích (đọc nhãn train) vào image
+# Không đưa dữ liệu thi, kết quả hay môi trường local vào image. analysis/ có trong image để tái tạo bước chia dữ liệu và
+# chấm điểm (BTC yêu cầu image chứa cả code train, buổi hỏi đáp 3/11), nhưng code suy luận không import nó (luật 1).
 .git
 .venv
 data
 outputs
-analysis
+docs
 **/__pycache__
 *.jsonl
 *.wav
