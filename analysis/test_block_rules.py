@@ -102,14 +102,20 @@ def test_ask_valid_param_passes():
 
 def test_ask_id_without_read():
     ask = tc("sys.ask_missing_info", tool_name="ewallet.transfer", params=["contact_id"])
-    called, _ = run([ask, tc("contacts.search", query="An"), ask])  # không lịch sử, chưa đọc: chặn; đọc rồi: cho hỏi
-    assert [c[0] for c in called] == ["contacts.search", "sys.ask_missing_info"]
-    called, _ = run([ask], history=[{"role": "user", "transcript": "a"}])  # có lịch sử: ID có thể đã nằm trong đó
+    called, _ = run([ask])  # cờ mặc định tắt: cho hỏi
     assert [c[0] for c in called] == ["sys.ask_missing_info"]
+    agent.BLOCK_ASK_ID_NO_READ = True
+    try:
+        called, _ = run([ask, tc("contacts.search", query="An"), ask])  # không lịch sử, chưa đọc: chặn; đọc rồi: cho hỏi
+        assert [c[0] for c in called] == ["contacts.search", "sys.ask_missing_info"]
+        called, _ = run([ask], history=[{"role": "user", "transcript": "a"}])  # có lịch sử: ID có thể đã nằm trong đó
+        assert [c[0] for c in called] == ["sys.ask_missing_info"]
+    finally:
+        agent.BLOCK_ASK_ID_NO_READ = False
 
 
 def test_repeat_after_warning_stops():
-    ask = tc("sys.ask_missing_info", tool_name="ewallet.transfer", params=["contact_id"])
+    ask = tc("sys.ask_missing_info", tool_name="contacts.search", params=["chat_id"])
     called, _ = run([ask, ask, tc("contacts.search", query="An")])
     assert called == []
 

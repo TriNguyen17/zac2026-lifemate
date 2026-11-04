@@ -52,7 +52,7 @@ STOP_AFTER_READ_IN_BATCH = True  # LLM gọi nhiều tool một lượt: sau l�
 # Bốn luật dưới đây đếm trên nhãn train_ids bằng analysis/block_rule_counts.py; không có lời gọi gold nào của train_ids hay val vi phạm
 BLOCK_PAST_TIME = True          # lệnh đặt lịch mà thời gian đã qua: dừng mẫu (0/361 tham số thời gian gold đã qua)
 BLOCK_ASK_BAD_PARAM = True      # hỏi tham số không có trong schema của tool (0/186 lời hỏi gold)
-BLOCK_ASK_ID_NO_READ = True     # chưa có lịch sử, chưa đọc app nguồn của ID mà đã hỏi ID (0/38 lời hỏi ID gold không có lịch sử)
+BLOCK_ASK_ID_NO_READ = False    # tắt vì +0,00 trên gold v1 (mục 14.2). Chưa có lịch sử, chưa đọc app nguồn của ID mà đã hỏi ID (0/38 lời hỏi ID gold không có lịch sử)
 BLOCK_SAVE_NO_KEYWORD = True    # người dùng không nói "lưu" mà gọi lệnh lưu (0/27 lệnh lưu gold)
 # Chỉ các cặp (tool, tham số) đã thấy trong train, từ 5 lần trở lên và chưa lần nào ở quá khứ; lệnh ghi nhật ký (log_taken,
 # log_workout) có thời gian đã qua là đúng nên không thuộc danh sách
