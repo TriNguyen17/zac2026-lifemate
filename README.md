@@ -105,9 +105,12 @@ uv run python training/agent/kaggle_sft.py --asr-dataset mattmoon31/zac2026-asr-
 
 Cần GPU NVIDIA (đỉnh 4,7 GB trên T4 với QLoRA 4-bit), trình biên dịch C, tập train của BTC, và mạng để cài thư viện và tải
 `Qwen/Qwen3-4B-Instruct-2507`. Transcript chia đôi có sẵn trong image ở `training_data/asr_oof_train.jsonl`
-(sha256 `44ed0364…`).
+(sha256 `44ed0364…`). Image chỉ có sẵn thư viện suy luận và không có tập train nên phải chạy container có mạng (bỏ
+`--network none`) và gắn tập train vào.
 
 ```bash
+# Image đặt các biến này cho suy luận offline; bước train cần tải Qwen gốc
+unset HF_HUB_OFFLINE TRANSFORMERS_OFFLINE LIFEMATE_LLM
 # Môi trường riêng: nhóm agent (Unsloth) xung đột với nhóm infer của suy luận, nên không sync đè .venv
 UV_PROJECT_ENVIRONMENT=.venv-train uv sync --frozen --extra agent
 D=<thư mục chứa train/ của BTC>
