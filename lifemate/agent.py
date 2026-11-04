@@ -49,6 +49,23 @@ BLOCK_AFTER_ASK = True          # 217/217 mẫu train: ask_missing_info luôn l�
 BLOCK_READ_IN_HISTORY = True    # 0/11 mẫu train gọi lại get_status khi lịch sử đã có kết quả
 BLOCK_DUPLICATE_READ = True     # train không có mẫu nào lặp lệnh đọc y hệt (không áp cho lệnh ghi)
 STOP_AFTER_READ_IN_BATCH = True  # LLM gọi nhiều tool một lượt: sau lệnh đọc thì dừng lượt đó để LLM xem kết quả rồi mới dùng ID
+# Bốn luật dưới đây đếm trên nhãn train_ids bằng analysis/block_rule_counts.py; không có lời gọi gold nào của train_ids hay val vi phạm
+BLOCK_PAST_TIME = True          # lệnh đặt lịch mà thời gian đã qua: dừng mẫu (0/361 tham số thời gian gold đã qua)
+BLOCK_ASK_BAD_PARAM = True      # hỏi tham số không có trong schema của tool (0/186 lời hỏi gold)
+BLOCK_ASK_ID_NO_READ = False    # tắt vì +0,00 trên gold v1 (mục 14.2). Chưa có lịch sử, chưa đọc app nguồn của ID mà đã hỏi ID (0/38 lời hỏi ID gold không có lịch sử)
+BLOCK_SAVE_NO_KEYWORD = True    # người dùng không nói "lưu" mà gọi lệnh lưu (0/27 lệnh lưu gold)
+# Chỉ các cặp (tool, tham số) đã thấy trong train, từ 5 lần trở lên và chưa lần nào ở quá khứ; lệnh ghi nhật ký (log_taken,
+# log_workout) có thời gian đã qua là đúng nên không thuộc danh sách
+FUTURE_TIME_PARAMS = {
+    ("alarm.create", "time"), ("alarm.update", "time"), ("calendar.create_event", "start"), ("calendar.create_event", "end"),
+    ("calendar.update_event", "start"), ("calendar.update_event", "end"), ("door_lock.grant_guest_code", "valid_until"),
+    ("learning.schedule_lesson", "time"), ("reminders.create", "time"), ("ride_hailing.book", "schedule_time"),
+    ("tasks.add", "due"), ("video_meeting.create", "start"),
+}
+SAVE_TOOLS = {"news.save", "maps.save_place"}
+SAVE_KEYWORD = "lưu"
+# ASR hay nghe "lưu" thành "luôn" (2/5 lần mất chữ này ở transcript chia đôi của train_ids). Từ này rất hay gặp nên chỉ xét ở lượt hiện tại
+SAVE_KEYWORD_ASR = "luôn"
 
 SYSTEM_PROMPT = """Bạn là LifeMate, trợ lý giọng nói tiếng Việt điều khiển các ứng dụng trên điện thoại của người dùng bằng cách gọi tool. Chỉ các lời gọi tool được chấm điểm; mọi lời gọi thừa hoặc sai đều bị trừ điểm.
 
@@ -378,6 +395,46 @@ def _key(name: str, args: dict) -> str:
     return name + json.dumps(args or {}, sort_keys=True, ensure_ascii=False)
 
 
+def _past_time_param(name: str, args: dict, now) -> str | None:
+    """Tên tham số thời gian đã qua của lệnh đặt lịch, không có thì None. Giá trị không đọc được thì không chặn."""
+    try:
+        now_t = datetime.fromisoformat(now)
+    except (TypeError, ValueError):
+        return None
+    for key, value in args.items():
+        if (name, key) in FUTURE_TIME_PARAMS and isinstance(value, str):
+            try:
+                t = datetime.fromisoformat(value)
+            except ValueError:
+                continue
+            if (t if t.tzinfo else t.replace(tzinfo=now_t.tzinfo)) < now_t:
+                return key
+    return None
+
+
+def _ask_rule_note(args: dict, specs: dict, history: list[dict], called_apps: set[str]) -> str | None:
+    """Lý do chặn một lời sys.ask_missing_info, đưa lại cho LLM; không chặn thì None."""
+    tool = args.get("tool_name")
+    if tool not in specs:
+        return None
+    params = args.get("params") if isinstance(args.get("params"), list) else []
+    props = (specs[tool].get("parameters") or {}).get("properties") or {}
+    installed_apps = {name.split(".")[0] for name in specs}
+    if BLOCK_ASK_BAD_PARAM:
+        unknown = [str(p) for p in params if p not in props]
+        if unknown:
+            return (f"lời hỏi chưa được thực hiện: {tool} không có tham số {', '.join(unknown)}. "
+                    "Gọi thẳng tool cần dùng, tự suy ra giá trị từ lời người dùng và kết quả tool")
+    if BLOCK_ASK_ID_NO_READ and not history:
+        for p in params:
+            ref = props.get(p, {}).get("x-ref") if isinstance(props.get(p), dict) else None
+            app = ref.split(".")[0] if isinstance(ref, str) else None
+            if app in installed_apps and app not in called_apps:
+                return (f"lời hỏi chưa được thực hiện: chưa tra cứu {p}. Gọi tool đọc của app {app} để tìm trước, "
+                        "chỉ hỏi lại khi kết quả không xác định được")
+    return None
+
+
 # ---------- Vòng lặp ----------
 
 def run_agent(transcript: str, context: dict, history: list[dict], env, deadline: float, catalog: dict) -> None:
@@ -395,6 +452,12 @@ def run_agent(transcript: str, context: dict, history: list[dict], env, deadline
                      for c in t.get("tool_calls") or [] if isinstance(c, dict) and kinds.get(c.get("name")) == "read"}
     done_reads: set[str] = set()
     retried = False
+    specs = {t["name"]: t for t in tool_specs}
+    said_now = set(re.findall(r"\w+", nfc(transcript).lower()))
+    said = said_now.union(*(re.findall(r"\w+", nfc(t.get("transcript") or t.get("text")).lower())
+                            for t in history if t.get("role") == "user"))
+    called_apps: set[str] = set()
+    rule_warned = False             # LLM đã được báo một lần mà vẫn đề xuất lời gọi bị chặn thì dừng mẫu
 
     for _ in range(MAX_STEPS):
         # Chỉ cho sinh số token kịp xong trước hạn chót: trừ thời gian prefill phần prompt chưa có trong prefix cache,
@@ -417,6 +480,7 @@ def run_agent(transcript: str, context: dict, history: list[dict], env, deadline
             return
 
         executed, feedback = [], []
+        step_warned = False
         for call in calls:
             name, args = call["name"], call["arguments"]
             # Kiểm tra schema trước khi chạy (mục 14.1): validate không ghi log; sai thì cho LLM sửa một lần
@@ -439,9 +503,26 @@ def run_agent(transcript: str, context: dict, history: list[dict], env, deadline
                 executed.append(call)
                 feedback.append({"ok": False, "note": "kết quả lệnh đọc này đã có ở trên, dùng lại, không gọi lại"})
                 continue
+            if BLOCK_PAST_TIME and _past_time_param(name, args, context.get("current_time")):
+                TRACE.append({"blocked_rule": call, "rule": "past_time"})
+                return
+            note = None
+            if name == ASK_TOOL:
+                note = _ask_rule_note(args, specs, history, called_apps)
+            elif BLOCK_SAVE_NO_KEYWORD and name in SAVE_TOOLS and SAVE_KEYWORD not in said and SAVE_KEYWORD_ASR not in said_now:
+                note = "lời gọi chưa được thực hiện: người dùng không yêu cầu lưu. Không gọi lệnh này, làm tiếp việc còn lại nếu có"
+            if note:
+                TRACE.append({"blocked_rule": call, "rule": note})
+                if rule_warned:
+                    return
+                step_warned = True
+                executed.append(call)
+                feedback.append({"ok": False, "note": note})
+                continue
             if time.monotonic() >= deadline:
                 return
             result = env.call(name, args)
+            called_apps.add(name.split(".")[0])
             executed.append(call)
             feedback.append(result)
             if name == ASK_TOOL and BLOCK_AFTER_ASK:
@@ -450,6 +531,7 @@ def run_agent(transcript: str, context: dict, history: list[dict], env, deadline
                 done_reads.add(key)
                 if STOP_AFTER_READ_IN_BATCH:
                     break
+        rule_warned = rule_warned or step_warned
 
         messages.append({"role": "assistant", "content": "", "tool_calls": [
             {"type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}} for c in executed]})
