@@ -2,6 +2,14 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 05/11/2026 (sáng) — nộp lần 4 (bản cuối): public 45,65, hạng mục SLM
+
+- **Lần nộp 4 = bản cuối** (ASR 2 epoch + SFT v1 + luật chặn, kernel `mattmoon31/lifemate-t4-final-v1rules-public-tl75`, commit f032f36, cùng code `lifemate/` và `predict.py` với main): **public 45,65**. So với lần 3 (v1 chưa có luật chặn, 45,91), chỉ 8/634 mẫu đổi lời gọi: chênh −0,26, nằm trong mức nhiễu; trên val luật chặn +0,58. **Giữ nguyên bản cuối.** Không xem từng mẫu public để chỉnh luật (luật 4).
+- **Hạng mục chọn theo từng lần nộp** (cột Model ở Public Submissions). Các lần 1–3 nằm ở APIs/Others nên đội chưa có hạng; lần 4 chọn SLM nên đã vào cột SLM. Từ nay mọi lần nộp đều chọn **SLM** (hệ 4,786B tham số, không gọi API).
+- **Kernel đo tốc độ 25 s** (Phong, commit 6028f94) cũng đo đúng bản cuối; còn chờ số liệu. Điều kiện qua: 0 mẫu quá 30 s.
+- **Train lại trong image:** image không cài git nên `training/agent/build_sft.py` lỗi FileNotFoundError; đã sửa ở 91c436a (thiếu git thì trả về chuỗi rỗng). Chạy lệnh dựng dữ liệu SFT v1 của README trong `lifemate:v1`: exit 0, 1.207 mẫu, sha256 `train.jsonl` `0cc6e2bc…` khớp bản đã train v1. Image `lifemate:v1` đã build lại. Phần `uv sync --extra agent` + `sft_lora.py` trong container chưa chạy thử (cần mạng, GPU): thử vài bước khi thuê GPU.
+- PR #11 (Phong, README phần Agent, thêm commit f4cd767: bỏ biến offline khi train lại trong image) chờ Trí duyệt merge.
+
 ## 05/11/2026 — chốt bản cuối; bàn giao phần ASR cho Huy
 
 **Bản cuối (chốt 5/11): ASR 2 epoch + SFT v1 + luật chặn (PR #10 đã merge).** Cả pipeline trên val: 50,86 (seen 55,21 / unseen 44,23), cao nhất cả tổng lẫn nhóm app mới. SFT v2 không hơn (50,19; unseen 40,47) nên dừng ở v1. Mô hình v1: HF private `zac2026-lifemate/agent-qwen3-4b-sft-v1`. Image `lifemate:v1` có thêm code train, `analysis/`, dữ liệu tự sinh (theo yêu cầu BTC ở buổi Zoom 3/11). Từ 6/11 (G2) chỉ sửa lỗi.

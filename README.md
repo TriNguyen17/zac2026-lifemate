@@ -6,14 +6,15 @@ một GPU.
 Dữ liệu: bộ dữ liệu LifeMate của Zalo AI Challenge 2026 (nguồn: **challenge.zalo.ai**, điều 4.1 thể lệ). Dữ liệu và trọng số mô
 hình không nằm trong repo này.
 
-## Kết quả (31/10/2026)
+## Kết quả (05/11/2026, bản cuối: ASR 2 epoch + SFT v1 + luật chặn)
 
 | | Điểm |
 |---|---|
-| Validation local, 300 mẫu (181 app đã thấy / 119 app chưa thấy), cả pipeline, Kaggle T4 | 50,76 (59,03 / 38,18) |
-| Public test (lần nộp 2) | 47,06 |
+| Validation local, 300 mẫu (181 app đã thấy / 119 app chưa thấy), cả pipeline, Kaggle T4, 75 giây/mẫu | 50,86 (55,21 / 44,23) |
+| Public test (lần nộp 4) | 45,65 |
 
-Mọi lần đo ở `analysis/runs.csv`.
+SFT v0 được 47,06 ở public, 50,76 (59,03 / 38,18) ở val. Đội vẫn chọn v1 + luật chặn vì nhóm app chưa thấy hơn 6 điểm,
+mà private test có app mới. Mọi lần đo ở `analysis/runs.csv`.
 
 ## Cách hoạt động
 
