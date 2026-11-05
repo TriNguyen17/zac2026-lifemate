@@ -470,9 +470,11 @@ def run_agent(transcript: str, context: dict, history: list[dict], env, deadline
         # theo tốc độ warmup() đo trên GPU đang chạy (một lượt sinh không ngắt giữa chừng được; luật 9)
         remaining = deadline - time.monotonic() - TIME_MARGIN
         prefill_s = llm.prefill_seconds(ids)
-        max_new = min(MAX_NEW_TOKENS, int((remaining - prefill_s) / llm.decode_seconds(len(ids))))
-        if max_new < MIN_NEW_TOKENS or len(ids) + max_new > MAX_MODEL_LEN:
-            TRACE.append({"stop": "time" if max_new < MIN_NEW_TOKENS else "context", "remaining": round(remaining, 2),
+        time_new = int((remaining - prefill_s) / llm.decode_seconds(len(ids)))
+        # Gần hết 16K thì sinh ít token hơn thay vì dừng; không đủ chỗ cho một <tool_call> mới dừng
+        max_new = min(MAX_NEW_TOKENS, time_new, MAX_MODEL_LEN - len(ids))
+        if max_new < MIN_NEW_TOKENS:
+            TRACE.append({"stop": "time" if time_new < MIN_NEW_TOKENS else "context", "remaining": round(remaining, 2),
                           "est_prefill": round(prefill_s, 2)})
             return
         cached_est = llm.cached_tokens(ids)
