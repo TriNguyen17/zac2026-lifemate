@@ -15,6 +15,7 @@ Vòng lặp: LLM đề xuất lời gọi → env.validate (sai thì cho sửa m
 Các cờ BLOCK_* bật/tắt từng luật chặn (mục 14.2) để đo trên validation.
 Giờ cho mỗi lượt sinh: warmup() đo tốc độ prefill và sinh trên GPU đang chạy; trước mỗi lượt, ước thời gian prefill phần
 prompt chưa có trong prefix cache rồi chỉ cho sinh số token kịp xong trước hạn chót (bước đầu nén lịch sử nếu cần).
+Cài quá nhiều app: bỏ hết lịch sử mà prompt vẫn vượt PROMPT_BUDGET thì bớt schema theo từng app (trim_tools).
 """
 import json
 import os
@@ -23,6 +24,7 @@ import re
 import sys
 import time
 import unicodedata
+from collections import Counter
 from datetime import datetime, timedelta
 
 MODEL = os.environ.get("LIFEMATE_LLM", "Qwen/Qwen3-4B-Instruct-2507")
@@ -39,7 +41,8 @@ CACHE_BLOCK = 16                # vLLM chỉ dùng lại KV của các khối đ
 KV_SPARE_TOKENS = 1024          # KV cache = MAX_MODEL_LEN + phần dư, không chiếm theo % GPU để chừa chỗ cho ASR
 GMU_MARGIN_BYTES = 1 << 30      # chừa cho CUDA context của tiến trình vLLM khi tính gpu_memory_utilization
 STEP_RESERVE = 3072             # token chừa cho các bước trong mẫu (lời gọi + kết quả tool)
-MAX_STEPS = 8                   # số lượt sinh tối đa mỗi mẫu (mục 5, quyết định 3)
+PROMPT_BUDGET = MAX_MODEL_LEN - MAX_NEW_TOKENS - STEP_RESERVE   # prompt lượt đầu dài hơn mức này thì nén lịch sử, rồi bớt schema
+MAX_STEPS = 8                  # số lượt sinh tối đa mỗi mẫu (mục 5, quyết định 3)
 RESULT_CHARS = 4000             # cắt kết quả tool trong mẫu trước khi đưa lại cho LLM
 HISTORY_RESULT_CHARS = (None, 2000, 600, 200)  # nén dần tool_results của lịch sử khi prompt quá dài
 ASK_TOOL = "sys.ask_missing_info"
@@ -358,20 +361,76 @@ def _user_turn_starts(history: list[dict]) -> list[int]:
     return [i for i, t in enumerate(history) if t.get("role") == "user"]
 
 
+def _prompt_fits(llm, ids: list[int], deadline) -> bool:
+    """Prompt nằm trong ngân sách token và (nếu có deadline) kịp prefill phần chưa cache rồi sinh PLAN_NEW_TOKENS token."""
+    return len(ids) <= PROMPT_BUDGET and (deadline is None or llm.prefill_seconds(ids) + PLAN_NEW_TOKENS
+                                          * llm.decode_seconds(len(ids)) <= deadline - time.monotonic() - TIME_MARGIN)
+
+
 def build_prompt(llm, transcript, context, history, tools, deadline=None) -> tuple[list[dict], list[int]]:
     """Dựng prompt vừa ngữ cảnh 16K: nén tool_results của lịch sử, rồi bỏ dần các lượt cũ nhất (không cắt schema).
-    Có deadline thì prompt còn phải kịp prefill phần chưa cache và sinh PLAN_NEW_TOKENS token trước hạn chót."""
-    budget = MAX_MODEL_LEN - MAX_NEW_TOKENS - STEP_RESERVE
+    Có deadline thì prompt còn phải kịp prefill phần chưa cache và sinh PLAN_NEW_TOKENS token trước hạn chót.
+    Kết quả dài hơn PROMPT_BUDGET nghĩa là đã bỏ hết lịch sử mà vẫn vượt: run_agent bớt schema bằng trim_tools."""
     final = {"role": "user", "content": f"{_context_block(context)}\n\nNgười dùng nói: {nfc(transcript)}"}
     starts = [0] + _user_turn_starts(history)[1:] + [len(history)]
     for start in starts:
         for chars in HISTORY_RESULT_CHARS:
             msgs = [{"role": "system", "content": SYSTEM_PROMPT}, *_history_messages(history[start:], chars), final]
             ids = llm.encode(msgs, tools)
-            if len(ids) <= budget and (deadline is None or llm.prefill_seconds(ids) + PLAN_NEW_TOKENS
-                                       * llm.decode_seconds(len(ids)) <= deadline - time.monotonic() - TIME_MARGIN):
+            if _prompt_fits(llm, ids, deadline):
                 return msgs, ids
     return msgs, ids
+
+
+def _app_of(tool_name: str) -> str:
+    return tool_name.split(".")[0]
+
+
+def _words(text) -> set[str]:
+    return set(re.findall(r"\w+", nfc(text).lower()))
+
+
+def rank_apps(tool_specs: list[dict], transcript: str, history: list[dict]) -> list[str]:
+    """Các app đã cài, liên quan nhất trước. App có trong lịch sử (kể cả app được hỏi qua sys.ask_missing_info) đứng đầu, rồi
+    tới app khớp lời người dùng (lượt này và các lượt trước): mỗi từ trong lời nói có mặt trong tên hoặc mô tả tool của app được
+    cộng 1/số app chứa từ đó, nên từ phổ biến ít tác dụng. Bằng điểm thì giữ thứ tự catalog."""
+    vocab: dict[str, set[str]] = {}
+    for tool in tool_specs:
+        if tool["name"] != ASK_TOOL:
+            text = f"{tool['name']} {tool.get('description') or ''}".replace(".", " ").replace("_", " ")
+            vocab.setdefault(_app_of(tool["name"]), set()).update(_words(text))
+    said = _words(transcript)
+    in_history = set()
+    for turn in history:
+        if turn.get("role") == "user":
+            said |= _words(turn.get("transcript") or turn.get("text"))
+        for call in turn.get("tool_calls") or []:
+            if isinstance(call, dict) and isinstance(call.get("name"), str):
+                in_history.add(_app_of(call["name"]))
+                args = call.get("arguments")
+                if call["name"] == ASK_TOOL and isinstance(args, dict):
+                    in_history.add(_app_of(str(args.get("tool_name"))))
+    apps_with = Counter(word for words in vocab.values() for word in words)
+    # sorted: tổng số thực không được phụ thuộc thứ tự băm của set, kết quả phải giống nhau mọi lần chạy (luật 10)
+    score = {app: sum(1 / apps_with[word] for word in sorted(said & words)) for app, words in vocab.items()}
+    return sorted(vocab, key=lambda app: (app not in in_history, -score[app]))
+
+
+def trim_tools(llm, messages: list[dict], tool_specs: list[dict], transcript: str, history: list[dict],
+               deadline=None) -> tuple[list[dict], list[int]]:
+    """Bớt schema cho mẫu cài quá nhiều app. Chỉ gọi khi build_prompt đã bỏ hết lịch sử mà prompt vẫn vượt PROMPT_BUDGET token
+    (train và val nhiều nhất 18 app, bỏ hết lịch sử còn tối đa 7.890 token, nên không mẫu nào vào đây và prompt của chúng không đổi).
+
+    Bỏ nguyên từng app, từ cuối rank_apps lên, tới khi vừa cả token lẫn giờ (_prompt_fits): vừa token mà không kịp prefill thì
+    mô hình vẫn không sinh được gì. Giữ nguyên mô tả của các app còn lại để schema đúng dạng lúc train. sys.ask_missing_info
+    không bao giờ bị bỏ. Chỉ đổi danh sách tool đưa vào prompt; luật chặn vẫn dùng danh sách đầy đủ. Trả về (tools, ids)."""
+    kept = rank_apps(tool_specs, transcript, history)
+    while True:
+        tools = [to_function(t) for t in tool_specs if t["name"] == ASK_TOOL or _app_of(t["name"]) in kept]
+        ids = llm.encode(messages, tools)
+        if not kept or _prompt_fits(llm, ids, deadline):
+            return tools, ids
+        kept.pop()
 
 
 # ---------- Đọc đầu ra ----------
@@ -453,8 +512,13 @@ def run_agent(transcript: str, context: dict, history: list[dict], env, deadline
     messages, ids = build_prompt(llm, transcript, context, history, tools, deadline)
     TRACE.clear()
     TRACE.append({"prompt_tokens": len(ids)})
+    history_in_prompt = history
+    if len(ids) > PROMPT_BUDGET:
+        tools, ids = trim_tools(llm, messages, tool_specs, transcript, history, deadline)
+        history_in_prompt = []  # lịch sử đã bị bỏ hết: mô hình không thấy kết quả cũ thì phải được đọc lại
+        TRACE.append({"trimmed_tools": len(tools), "prompt_tokens": len(ids)})
 
-    history_reads = {_key(c["name"], c.get("arguments")) for t in history if t.get("role") == "assistant"
+    history_reads = {_key(c["name"], c.get("arguments")) for t in history_in_prompt if t.get("role") == "assistant"
                      for c in t.get("tool_calls") or [] if isinstance(c, dict) and kinds.get(c.get("name")) == "read"}
     done_reads: set[str] = set()
     retried = False
