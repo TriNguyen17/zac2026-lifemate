@@ -114,19 +114,25 @@ def _clean(node):
     if not isinstance(node, dict):
         return node
     out = {k: _clean(v) for k, v in node.items() if not k.startswith("x-")}
-    if "x-ref" in node and "lấy từ" not in out.get("description", ""):
-        out["description"] = (out.get("description", "") + " (ID lấy từ kết quả tool đọc, không đoán)").strip()
+    if "x-ref" in node:
+        note = out.get("description") if isinstance(out.get("description"), str) else ""
+        if "lấy từ" not in note:
+            out["description"] = (note + " (ID lấy từ kết quả tool đọc, không đoán)").strip()
     return out
 
 
 def to_function(tool: dict) -> dict:
-    params = tool.get("parameters") or {"type": "object", "properties": {}}
-    desc = tool.get("description", "")
+    """Catalog của app mới có thể có schema lạ (thiếu trường, x-one-of lồng nhau): một lỗi ở đây làm mọi mẫu cài app đó không có lời gọi nào."""
+    params = tool.get("parameters")
+    if not params or not isinstance(params, dict):
+        params = {"type": "object", "properties": {}}
+    desc = str(tool.get("description") or "")
     kind = {"read": "đọc", "write": "ghi"}.get(tool.get("kind"))
     if kind:
         desc = f"({kind}) {desc}"
-    if params.get("x-one-of"):
-        groups = " | ".join("+".join(g) if isinstance(g, list) else str(g) for g in params["x-one-of"])
+    one_of = params.get("x-one-of")
+    if one_of and isinstance(one_of, list):
+        groups = " | ".join("+".join(map(str, g)) if isinstance(g, list) else str(g) for g in one_of)
         desc += f". Cần một trong: {groups}"
     return {"type": "function", "function": {"name": tool["name"], "description": desc, "parameters": _clean(params)}}
 
