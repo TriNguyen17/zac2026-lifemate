@@ -10,7 +10,9 @@
 #
 #   docker build --build-context models=../models -t lifemate:v1 .
 #   docker run --rm --network none --gpus all -v <thư mục chứa private_test/>:/data:ro -v $(pwd)/result:/app/result lifemate:v1
-FROM python:3.11-slim-bookworm
+# Ghim digest của base (bản lifemate:g2 build ngày 5/11): tag python:3.11-slim-bookworm đổi theo thời gian, build lại ở máy khác
+# (vd. máy thuê GPU) phải ra đúng base này
+FROM python:3.11-slim-bookworm@sha256:6cbe849bdc876ecd413a4a09a919a0d861d908589de9eba61e886c29af793a07
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /usr/local/bin/uv
 # Triton (vLLM dùng) cần trình biên dịch C lúc chạy
@@ -43,4 +45,8 @@ COPY training/ training/
 COPY analysis/ analysis/
 
 ENV PATH="/app/.venv/bin:$PATH"
+# Tắt bộ lấy mẫu top-k/top-p của FlashInfer: trên GPU Ampere/Blackwell vLLM chọn nó rồi lúc khởi động chạy thử một lượt lấy mẫu
+# ngẫu nhiên, FlashInfer phải biên dịch kernel bằng nvcc mà image không có, nên vLLM không khởi động được (thử trên RTX 5070
+# sm_120 ngày 5/11). Agent luôn greedy (temperature 0) nên không đi qua bộ lấy mẫu này: tắt không đổi đầu ra.
+ENV VLLM_USE_FLASHINFER_SAMPLER=0
 CMD ["python", "scripts/predict.py", "--data", "/data", "--out", "result/submission.jsonl"]
