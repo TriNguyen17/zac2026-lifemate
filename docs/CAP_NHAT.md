@@ -2,6 +2,19 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 06/11/2026 (rạng sáng) — G2: đóng băng tính năng; sửa lỗi vLLM không khởi động trên GPU Ampere/Blackwell
+
+**G2 đã đóng băng.** Từ nay `main` chỉ nhận sửa lỗi, tài liệu và các việc của Docker. Image cho giai đoạn 3: `lifemate:g2`, build từ `912814b`.
+
+- **PR #12 (Phong, chống tràn ngữ cảnh) đã merge** (`0abd252`). Trí kiểm lại: digest prompt lượt đầu của 300 mẫu val giống hệt `main` cũ (cả transcript đúng lẫn ASR, cả nhánh hết giờ); `build_sft.py` ra sha256 `0cc6e2bc…` (chạy cả ngoài lẫn trong image); `test_prompt_overflow`, `test_block_rules`, `test_scorer` đều qua; bước bớt schema khi cài 46 app chỉ tốn 0,3–1,2 s. **Phong: làm việc 3 từ `main` mới.**
+- **Lỗi nghiêm trọng đã sửa (`912814b`).** Máy của Trí có RTX 5070 Laptop, cùng kiến trúc Blackwell (sm_120) với RTX 5090 của máy chấm. Chạy `predict.py` trong image, `--network none`, với một Qwen3 2 lớp trọng số ngẫu nhiên có cùng cấu hình attention (mô hình 4B không vừa GPU 8 GB). Kết quả: vLLM không khởi động được. Lúc warmup, vLLM chạy thử bộ lấy mẫu top-k/top-p của FlashInfer, FlashInfer phải biên dịch kernel bằng `nvcc` mà image không có. Hệ quả: mọi mẫu không có lời gọi nào. Theo điều kiện chọn trong mã vLLM, A30 (sm_80) nhiều khả năng cũng lỗi y như vậy. Trước giờ image chưa từng khởi động vLLM trên GPU nào, còn Kaggle có sẵn `nvcc` nên không lộ ra.
+  - Cách sửa: `ENV VLLM_USE_FLASHINFER_SAMPLER=0` trong Dockerfile. Agent luôn greedy, mà khi greedy vLLM lấy argmax, không đi qua bộ lấy mẫu này, nên đầu ra không đổi. Attention vẫn là FlashAttention 2.
+  - Sau khi sửa: vLLM khởi động, warmup chạy xong, 3 mẫu val 0 lỗi. Image `lifemate:g2` mới (biến môi trường nằm sẵn trong image) chạy 2 lần: 0 lỗi, nạp mô hình khoảng 240 s, file kết quả giống hệt nhau. Mô hình ngẫu nhiên không gọi tool nào, nên lần này chỉ chứng minh pipeline chạy ổn định, chưa chứng minh tính tất định của mô hình thật. Mô hình 4B thật vẫn phải chạy hôm thuê GPU.
+  - Bài học: mọi lần chạy thử trên Kaggle đều có `nvcc`, còn máy chấm thì không. Hôm thuê GPU phải chạy **chính image**, không chạy code trần.
+- **Ghim digest base** `python:3.11-slim-bookworm@sha256:6cbe849b…`: tag này đã trỏ sang bản mới so với lúc build `lifemate:v1`, nên build lại ở máy khác (vd. máy thuê) có thể ra base khác.
+- **Upload Drive từ nhà:** khoảng 1,45 MB/s, image 14,67 GB mất khoảng 2 giờ 50 phút. Tính cách upload thẳng từ máy thuê GPU khi bàn buổi thuê (7–8/11).
+- Hồ sơ mục 9: đã tick G2 và luật chặn (14.2), thêm số đo 25 s, kết quả thử trên Blackwell và tốc độ upload.
+
 ## 05/11/2026 (tối) — Phong: đo tốc độ 25 s đạt; Trí duyệt cách chống tràn ngữ cảnh
 
 **Việc 1 đạt.** Kernel `phonlm/lifemate-t4-final-asr2-sft1-rules-val-tl25` (bản cuối, code giống `main`), 300 mẫu val, Kaggle T4, giới hạn 25 s: **44,18** (seen 45,45 / unseen 42,26). Trung bình 14,20 s/mẫu, chậm nhất 23,76 s. Vượt 25 s: 0; vượt 30 s: 0; lỗi: 0; `--validate` sạch. So với 75 s (50,86), giới hạn 25 s trên T4 mất 6,68 điểm (seen −9,76, unseen −1,97). Máy chấm (A30 hoặc RTX 5090) nhanh hơn T4 nhiều, nên **hôm thuê GPU phải đo điểm ở 25 s** để biết lấy lại được bao nhiêu. Dòng số liệu vào `analysis/runs.csv` qua PR của việc 2.
