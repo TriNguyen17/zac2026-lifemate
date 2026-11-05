@@ -8,7 +8,7 @@ File này ghi những thay đổi của kế hoạch và repo, mục mới nhấ
 - **Hạng mục chọn theo từng lần nộp** (cột Model ở Public Submissions). Các lần 1–3 nằm ở APIs/Others nên đội chưa có hạng; lần 4 chọn SLM nên đã vào cột SLM. Từ nay mọi lần nộp đều chọn **SLM** (hệ 4,786B tham số, không gọi API).
 - **Kernel đo tốc độ 25 s** (Phong, commit 6028f94) cũng đo đúng bản cuối; còn chờ số liệu. Điều kiện qua: 0 mẫu quá 30 s.
 - **Train lại trong image:** image không cài git nên `training/agent/build_sft.py` lỗi FileNotFoundError; đã sửa ở 91c436a (thiếu git thì trả về chuỗi rỗng). Chạy lệnh dựng dữ liệu SFT v1 của README trong `lifemate:v1`: exit 0, 1.207 mẫu, sha256 `train.jsonl` `0cc6e2bc…` khớp bản đã train v1. Image `lifemate:v1` đã build lại. Phần `uv sync --extra agent` + `sft_lora.py` trong container chưa chạy thử (cần mạng, GPU): thử vài bước khi thuê GPU.
-- PR #11 (Phong, README phần Agent, thêm commit f4cd767: bỏ biến offline khi train lại trong image) chờ Trí duyệt merge.
+- PR #11 (Phong, README phần Agent, thêm commit f4cd767: bỏ biến offline khi train lại trong image) **đã merge** (b685d3c). Huy làm phần ASR trong README thì pull main trước.
 
 ## 05/11/2026 — chốt bản cuối; bàn giao phần ASR cho Huy
 
