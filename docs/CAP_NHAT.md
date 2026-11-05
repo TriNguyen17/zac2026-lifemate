@@ -2,6 +2,34 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 05/11/2026 (chiều) — việc của Phong tới G3 (10/11)
+
+Bản cuối đã chốt (ASR 2 epoch + SFT v1 + luật chặn). Mai 6/11 là G2: đóng băng tính năng, sau đó chỉ sửa lỗi. Từ nay việc của Phong là giữ cho bản cuối không mất điểm vô ích ở private test: không mẫu nào quá giờ, không mẫu nào bị bỏ trống vì prompt quá dài, và BTC train lại được theo README.
+
+### Rủi ro mới: prompt vượt 16K khi người dùng cài nhiều app
+
+Claude bên Trí đo trên **train** (chỉ dùng tokenizer, không cần GPU). Prompt lượt đầu gồm system prompt và schema tool của các app đã cài:
+
+| | Số token |
+|---|---|
+| 1.545 mẫu train: trung vị / p95 / lớn nhất | 4.352 / 6.511 / **7.693** (18 app, khoảng 430 token mỗi app) |
+| Ngân sách của `build_prompt` (16.384 − 384 − 3.072) | 12.928 |
+| Cài cả 46 app của train | **16.259** |
+
+Khi đã bỏ hết lịch sử mà prompt vẫn vượt ngân sách, `build_prompt` vẫn trả về prompt đó. Sau đó `run_agent` dừng ngay ở lượt đầu vì `len(ids) + max_new > MAX_MODEL_LEN`, nên mẫu không có lời gọi nào. Ước tính: mẫu cài từ khoảng 30 app (hoặc có app mới với schema dài) bắt đầu thiếu chỗ cho các bước, và từ khoảng 37 app thì không có lời gọi nào. Val nhiều nhất 18 app nên chưa gặp, nhưng private test có app mới mà ta chưa biết cỡ schema.
+
+### Việc của Phong (theo thứ tự)
+
+1. **Hôm nay (5/11): gửi số liệu kernel đo tốc độ 25 s của bản cuối**: điểm, số giây trung bình và chậm nhất mỗi mẫu, số mẫu vượt 25 s và vượt 30 s. Thêm một dòng vào `analysis/runs.csv` (gộp vào PR của việc 2). Điều kiện đạt: 0 mẫu vượt 30 s. Nếu có mẫu vượt, xem `TRACE` của mẫu đó và báo Trí trước khi sửa.
+2. **5–6/11 (trước G2), nhánh `phong/prompt-overflow`: chống tràn ngữ cảnh.** Phần sửa chỉ có tác dụng khi prompt vượt ngân sách, nên không đổi gì trên train và val:
+   - (a) Trong `run_agent`: nếu còn chỗ cho ít nhất `MIN_NEW_TOKENS` token thì giảm `max_new` cho vừa 16.384, thay vì dừng.
+   - (b) Trong `build_prompt`: nếu bỏ hết lịch sử mà vẫn vượt ngân sách thì bớt schema. Luôn giữ `sys.ask_missing_info`, app có trong lịch sử và app khớp lời người dùng; bớt dần app ít liên quan nhất (hoặc rút gọn mô tả) cho tới khi vừa. Chọn cách đơn giản nhất và ghi rõ cách làm trong docstring.
+   - Test không cần GPU, dùng LLM và env giả như `analysis/test_block_rules.py`, kèm tokenizer Qwen thật. Dựng ngữ cảnh tổng hợp từ catalog **train** với 18, 25, 30, 40 và 46 app, có cả lịch sử dài. Mẫu nào cũng phải ra prompt ≤ 16.384 − `MIN_NEW_TOKENS` và không lỗi. Thêm vài schema lạ (thiếu `parameters`, thiếu `kind`, `x-one-of` lồng nhau, enum dài) để chắc `to_function` không lỗi.
+   - Chứng minh không đổi điểm bằng hai cách: (i) ids prompt lượt đầu của 300 mẫu val giống hệt trước và sau khi sửa; (ii) chạy lại lệnh `build_sft.py` của SFT v1 trong README, ra đúng sha256 `0cc6e2bc…`. Đạt cả hai thì không cần đo lại cả pipeline.
+   - Không dùng `public_test_tools_catalog.json`, `public_test/` hay số liệu public để thiết kế hay thử (luật 4, buổi Zoom 3/11).
+   - Mở PR kèm kết quả test; Trí review rồi merge.
+3. **7–9/11: chạy thử mục "SFT v1 không cần Kaggle" của README** trên một Kaggle T4 sạch: clone `main`, làm đúng từng lệnh. Gồm `uv sync --frozen --extra agent`, `build_sft.py` (sha256 phải khớp), rồi `sft_lora.py --max-steps 20`; so loss các bước đầu với log v1 trên HF (`zac2026-lifemate/agent-qwen3-4b-sft-v1`, thư mục `logs/`). Lệnh nào sai thì sửa README trong một PR riêng (pull `main` trước, vì Huy đang viết phần ASR cùng file). BTC sẽ tái tạo theo đúng các lệnh này. Bản chạy trong container sẽ thử lại vài bước hôm thuê GPU.
+
 ## 05/11/2026 (sáng) — nộp lần 4 (bản cuối): public 45,65, hạng mục SLM
 
 - **Lần nộp 4 = bản cuối** (ASR 2 epoch + SFT v1 + luật chặn, kernel `mattmoon31/lifemate-t4-final-v1rules-public-tl75`, commit f032f36, cùng code `lifemate/` và `predict.py` với main): **public 45,65**. So với lần 3 (v1 chưa có luật chặn, 45,91), chỉ 8/634 mẫu đổi lời gọi: chênh −0,26, nằm trong mức nhiễu; trên val luật chặn +0,58. **Giữ nguyên bản cuối.** Không xem từng mẫu public để chỉnh luật (luật 4).
