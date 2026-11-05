@@ -2,6 +2,25 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 05/11/2026 (tối) — Phong: đo tốc độ 25 s đạt; Trí duyệt cách chống tràn ngữ cảnh
+
+**Việc 1 đạt.** Kernel `phonlm/lifemate-t4-final-asr2-sft1-rules-val-tl25` (bản cuối, code giống `main`), 300 mẫu val, Kaggle T4, giới hạn 25 s: **44,18** (seen 45,45 / unseen 42,26). Trung bình 14,20 s/mẫu, chậm nhất 23,76 s. Vượt 25 s: 0; vượt 30 s: 0; lỗi: 0; `--validate` sạch. So với 75 s (50,86), giới hạn 25 s trên T4 mất 6,68 điểm (seen −9,76, unseen −1,97). Máy chấm (A30 hoặc RTX 5090) nhanh hơn T4 nhiều, nên **hôm thuê GPU phải đo điểm ở 25 s** để biết lấy lại được bao nhiêu. Dòng số liệu vào `analysis/runs.csv` qua PR của việc 2.
+
+**Phong đo thêm (chỉ dùng catalog train):**
+- Mỗi app thêm khoảng 340 token (mục dưới đã sửa). 40 app vẫn sinh được lượt đầu, 46 app thì không.
+- Trên T4, prefill 8.192 token chưa cache mất 28,98 s. Nếu chỉ bớt schema cho vừa ngân sách token (12.928) thì vẫn hết giờ, nên khi đã bớt thì phải bớt tới khi vừa cả token lẫn giờ.
+- **Lỗi thật trong `to_function`:** `x-one-of` lồng nhau gây TypeError, nên mẫu nào cài app có kiểu đó sẽ không có lời gọi nào. Train có 6 tool dùng `x-one-of`, không cái nào lồng nhau, nên sửa lỗi này (`map(str, g)`) không đổi prompt nào của train và val.
+- Sửa (a) không đổi val: trên vết chạy gold 75 s, prompt + `max_new` lớn nhất chỉ khoảng 9.500 token, không mẫu nào dừng vì ngữ cảnh.
+
+**Trí duyệt việc 2 theo cách Phong đề xuất:**
+- Bớt schema bằng một hàm riêng (không nằm trong `build_prompt`, vì `build_sft.py` dùng kết quả của `build_prompt` và các bước sau trong mẫu phải dùng lại schema đã bớt). Chỉ bắt đầu bớt khi vượt ngân sách token, nên val không đổi; đã bớt thì bớt tới khi vừa cả token lẫn giờ.
+- Bớt nguyên app, schema còn lại giữ đúng dạng lúc train; `sys.ask_missing_info` không bao giờ bỏ. Thứ tự giữ: app có trong lịch sử, rồi app khớp từ với lời người dùng (trọng số 1/số app chứa từ đó). Ước lượng trên `train_ids` khi cài đủ 46 app, ở ngân sách 12.928 token: 93,4% mẫu (transcript đúng) / 92,6% (ASR) còn đủ app của đáp án, so với 63,4% nếu bớt ngẫu nhiên.
+- **Thêm hai điểm:** (1) chỉ ở nhánh bớt schema, `history_reads` tính theo phần lịch sử còn trong prompt. Hiện nó tính trên toàn bộ lịch sử, nên khi lịch sử bị bỏ hết, mô hình không thấy kết quả cũ mà gọi đọc lại vẫn bị `BLOCK_READ_IN_HISTORY` chặn. (2) Chỉ bớt danh sách tool đưa vào prompt; `kinds` và `specs` dùng cho luật chặn giữ danh sách đầy đủ.
+- Tách ba commit: sửa `to_function`, sửa (a), sửa (b). **Điều kiện merge:** digest prompt lượt đầu của 300 mẫu val (gold và ASR, `analysis/prompt_ids_digest.py`) giống hệt trước khi sửa; `build_sft.py` ra sha256 `0cc6e2bc…`; test không cần GPU qua. Mở PR trước tối 6/11.
+- Giới hạn còn lại, chấp nhận: mẫu tràn mất toàn bộ lịch sử; prompt khoảng 5.500–12.928 token vẫn có thể hết giờ trên T4 như hiện tại (sửa chỗ này đổi kết quả val, phải đo lại cả pipeline; xem lại sau buổi thuê GPU).
+
+**Việc 3:** không để token GitHub trên Kaggle; đóng code bằng `git archive` như `scripts/kaggle_t4.py` và `training/agent/kaggle_sft.py` (cũng là đúng các file đi vào image). Dùng `--warmup 8` cho khớp v1 (5% của 144 bước). Lịch learning rate cosine giảm theo `max_steps`, nên chỉ so sát loss khoảng 9 bước đầu với log v1, các bước sau chỉ so xu hướng. PR README riêng thêm cả số đo 25 s; pull `main` trước vì Huy đang viết phần ASR cùng file.
+
 ## 05/11/2026 (chiều) — việc của Phong tới G3 (10/11)
 
 Bản cuối đã chốt (ASR 2 epoch + SFT v1 + luật chặn). Mai 6/11 là G2: đóng băng tính năng, sau đó chỉ sửa lỗi. Từ nay việc của Phong là giữ cho bản cuối không mất điểm vô ích ở private test: không mẫu nào quá giờ, không mẫu nào bị bỏ trống vì prompt quá dài, và BTC train lại được theo README.
@@ -12,11 +31,11 @@ Claude bên Trí đo trên **train** (chỉ dùng tokenizer, không cần GPU). 
 
 | | Số token |
 |---|---|
-| 1.545 mẫu train: trung vị / p95 / lớn nhất | 4.352 / 6.511 / **7.693** (18 app, khoảng 430 token mỗi app) |
+| 1.545 mẫu train: trung vị / p95 / lớn nhất | 4.352 / 6.511 / **7.693** (18 app; mỗi app thêm khoảng 340 token, system prompt và `sys.ask_missing_info` chiếm 951) |
 | Ngân sách của `build_prompt` (16.384 − 384 − 3.072) | 12.928 |
 | Cài cả 46 app của train | **16.259** |
 
-Khi đã bỏ hết lịch sử mà prompt vẫn vượt ngân sách, `build_prompt` vẫn trả về prompt đó. Sau đó `run_agent` dừng ngay ở lượt đầu vì `len(ids) + max_new > MAX_MODEL_LEN`, nên mẫu không có lời gọi nào. Ước tính: mẫu cài từ khoảng 30 app (hoặc có app mới với schema dài) bắt đầu thiếu chỗ cho các bước, và từ khoảng 37 app thì không có lời gọi nào. Val nhiều nhất 18 app nên chưa gặp, nhưng private test có app mới mà ta chưa biết cỡ schema.
+Khi đã bỏ hết lịch sử mà prompt vẫn vượt ngân sách, `build_prompt` vẫn trả về prompt đó. Sau đó `run_agent` dừng ngay ở lượt đầu vì `len(ids) + max_new > MAX_MODEL_LEN`, nên mẫu không có lời gọi nào. Mẫu cài từ khoảng 34 app (hoặc có app mới với schema dài) bắt đầu vượt ngân sách; Phong đo: 40 app (15.441 token) vẫn sinh được lượt đầu, 46 app (16.413 token) thì không có lời gọi nào. (Bản đầu của mục này ghi 430 token mỗi app và 30 app: sai, đã sửa tối 5/11.) Val nhiều nhất 18 app nên chưa gặp, nhưng private test có app mới mà ta chưa biết cỡ schema.
 
 ### Việc của Phong (theo thứ tự)
 
