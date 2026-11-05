@@ -16,7 +16,7 @@ File này ghi những thay đổi của kế hoạch và repo, mục mới nhấ
   - Chạy các lệnh train của README ngay trong container `lifemate:g2` (có mạng), vài bước là đủ.
   - Chạy vài mẫu tổng hợp cài đủ 46 app với **mô hình 4B thật**: phần bớt schema của PR #12 mới chỉ chạy với LLM giả.
 - **Ghim digest base** `python:3.11-slim-bookworm@sha256:6cbe849b…`: tag này đã trỏ sang bản mới so với lúc build `lifemate:v1`, nên build lại ở máy khác (vd. máy thuê) có thể ra base khác.
-- **Upload Drive từ nhà:** khoảng 1,45 MB/s, image 14,67 GB mất khoảng 2 giờ 50 phút. Tính cách upload thẳng từ máy thuê GPU khi bàn buổi thuê (7–8/11).
+- **Upload Drive từ nhà:** image 14,67 GB mất khoảng 1 giờ 35 phút (23:20 → 0:55, khoảng 2,6 MB/s), Drive báo đúng số byte. Tính cách upload thẳng từ máy thuê GPU khi bàn buổi thuê (7–8/11).
 - Hồ sơ mục 9: đã tick G2 và luật chặn (14.2), thêm số đo 25 s, kết quả thử trên Blackwell và tốc độ upload.
 
 ## 05/11/2026 (tối) — Phong: đo tốc độ 25 s đạt; Trí duyệt cách chống tràn ngữ cảnh
