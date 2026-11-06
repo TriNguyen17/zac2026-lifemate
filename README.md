@@ -18,8 +18,10 @@ mà private test có app mới. Mọi lần đo ở `analysis/runs.csv`.
 
 ## Cách hoạt động
 
-1. **ASR** (`lifemate/asr.py`): PhoWhisper-medium đã gộp LoRA, fp16, greedy (`num_beams=1`, `do_sample=False`,
-   `temperature=0`). Nhận dạng audio lượt cuối và audio các lượt user trong lịch sử trong một lần gọi.
+1. **ASR** (`lifemate/asr.py`): PhoWhisper-medium đã gộp LoRA (bản 2 epoch), fp16, greedy (`num_beams=1`, `do_sample=False`,
+   một giá trị `temperature=0`, không có dãy temperature dự phòng). Nhận dạng audio lượt cuối và audio các lượt user trong
+   lịch sử trong một lần gọi, theo lô 4 file (`LIFEMATE_ASR_BATCH=4` trong image). Audio dài hơn 30 giây chạy long-form theo
+   timestamp. Gợi ý từ vựng (`LIFEMATE_ASR_VOCAB=1`) và chuẩn hóa số (`LIFEMATE_ASR_NORMALIZE=1`) có code nhưng tắt (mục ASR).
 2. **Agent** (`lifemate/agent.py`): Qwen3-4B-Instruct-2507 đã gộp LoRA SFT v1, chạy bằng vLLM (fp16, greedy, `seed=2026`,
    `max_model_len=16384`, prefix cache). Prompt: system prompt cố định, schema của `sys.ask_missing_info` và các tool thuộc app
    đã cài, lịch sử hội thoại kèm `tool_results` (nén dần khi prompt quá dài), câu nói lượt cuối. Vòng lặp tối đa 8 lượt sinh:
@@ -63,6 +65,31 @@ nhưng đang tắt, vì không tăng điểm (+0,00 trên transcript đúng). Te
 Cả hai mô hình gốc công bố trước 26/10/2026. Bản đã fine-tune nằm ở repo Hugging Face private của đội
 (`zac2026-lifemate/asr-phowhisper-medium-lora`, `zac2026-lifemate/agent-qwen3-4b-sft-v1`).
 
+### ASR
+
+WER lượt cuối trên 300 mẫu val (181 app đã thấy / 119 app chưa thấy), Kaggle T4, fp16. Đo bằng
+`analysis/eval_asr.py --root <thư mục dữ liệu>` (mặc định `analysis/splits/val_ids.txt`): mỗi mẫu gọi `transcribe` như
+`scripts/predict.py` (audio lịch sử và lượt cuối một lần), so với `audio_text` sau khi đưa về chữ thường, NFC, bỏ dấu câu.
+
+| Mô hình | WER (đã thấy / chưa thấy) | CER | Thời gian ASR mỗi mẫu, TB / chậm nhất |
+|---|---|---|---|
+| PhoWhisper-medium gốc | 28,7% (28,3 / 29,1) | 16,7% | 2,19 / 5,9 s |
+| **PhoWhisper-medium + LoRA 2 epoch (dùng)** | **12,0% (10,2 / 14,6)** | **7,1%** | 1,89 / 4,5 s |
+
+Thời gian trên đo khi chỉ chạy ASR với lô 16. Trong pipeline dùng lô 4: ở mẫu train nhiều audio nhất (13 file) ASR chiếm khoảng
+2,3 GB, đủ chạy chung GPU với vLLM trên T4. Tên riêng là chỗ ASR còn sai nhiều nhất: 21% số lần xuất hiện trong câu gốc
+(mọi lượt); riêng lượt cuối 13% ở app đã thấy và 25% ở app chưa thấy.
+
+Đã thử nhưng không dùng (WER cùng cách đo):
+
+- PhoWhisper-large + LoRA 1 epoch: 12,3%, nhưng cả hệ 5,57B tham số (gần trần 6B) và ASR chiếm 4,6 GB ở mẫu 13 file.
+- Thêm 4.000 câu audio TTS khi fine-tune (mục Dữ liệu train): 11,4%, tên riêng không giảm, cả pipeline 49,65 so với 50,76.
+- Gợi ý từ vựng lấy từ input của mẫu (`LIFEMATE_ASR_VOCAB=1`): tên riêng sai 22% → 19% nhưng WER 12,0% → 12,1% và điểm cả
+  pipeline không tăng.
+- Chuẩn hóa số đọc bằng chữ sang chữ số (`LIFEMATE_ASR_NORMALIZE=1`): với mô hình LoRA thì WER xấu đi.
+- Mô hình khác khi chưa fine-tune: whisper-large-v3-turbo 33,9%, Qwen3-ASR-0.6B 34,5% (kém PhoWhisper-medium gốc);
+  Qwen3-ASR-1.7B thực tế 2,04B tham số nên cả hệ vượt 6B.
+
 ## Dữ liệu train
 
 - Chỉ dùng tập **train** của BTC. Tách `analysis/splits/`: `train_ids.txt` (1.245 mẫu) để học, `val_ids.txt` (300 mẫu) chỉ để
@@ -75,11 +102,13 @@ Cả hai mô hình gốc công bố trước 26/10/2026. Bản đã fine-tune n�
   (1.207 mẫu), so với v0 có thêm hai thứ:
   50% mẫu dùng transcript chia đôi (dưới đây) thay câu gốc, cả lượt cuối lẫn lịch sử; 30% mẫu function masking (đổi tên tool
   và tên tham số có mô tả thành chuỗi ngẫu nhiên, giữ nguyên mô tả, để mô hình đọc mô tả khi gặp app lạ).
-- Dữ liệu tổng hợp chỉ dùng lúc phát triển (luật 5):
-  - Audio TTS cho ASR: câu lấy từ `train_ids`, thay tên / địa điểm / số ngẫu nhiên (`training/asr/synth_text.py`), đọc bằng
-    VieNeu-TTS-v3-Turbo (Apache-2.0).
-  - Transcript "chia đôi" cho SFT: mỗi nửa `train_ids` do ASR chỉ học nửa kia nhận dạng, để agent học trên transcript có
-    lỗi ASR thật.
+- Transcript "chia đôi" cho SFT (đang dùng): mỗi nửa `train_ids` do ASR chỉ học nửa kia nhận dạng, để agent học trên
+  transcript có lỗi ASR thật (cách tạo ở mục Train lại).
+- **Audio TTS cho ASR đã thử nhưng không dùng:** câu lấy từ `train_ids_noleak.txt`, thay tên / địa điểm / số ngẫu nhiên
+  (`training/asr/synth_text.py`), đọc bằng VieNeu-TTS-v3-Turbo (Apache-2.0, 25 giọng có sẵn của ba miền). Thêm 4.000 câu khi
+  fine-tune: WER 12,0% → 11,4%, chữ số sai giảm khoảng 1/4 nhưng tên riêng không giảm, cả pipeline 49,65 so với 50,76 (trong
+  mức nhiễu). Mô hình ASR cuối chỉ học audio thật. Code TTS vẫn giữ (`kaggle_asr.py --tts-texts`, `--synth-from`); TTS chỉ
+  dùng lúc phát triển và không có trong image (luật 5).
 - **SFT v2 đã thử nhưng không dùng:** v1 thêm 204 dòng lặp (mẫu có điều kiện số dư ×2, mẫu chỉ đọc ×1), tổng 1.411 dòng. So với v1,
   cùng luật chặn, giới hạn 75 giây (tổng, app đã thấy / app chưa thấy): transcript đúng 62,03 (65,56 / 56,66) so với 64,33
   (69,22 / 56,89); cả pipeline 50,19 (56,59 / 40,47) so với 50,86 (55,21 / 44,23). v2 không cao hơn và kém ở app chưa thấy nên
@@ -90,17 +119,60 @@ Cả hai mô hình gốc công bố trước 26/10/2026. Bản đã fine-tune n�
 Các script chạy trên Kaggle T4 (kernel private), đóng gói code của commit hiện tại:
 
 ```bash
-# ASR: PhoWhisper-medium + LoRA, 2 epoch, xuất bản đã gộp
-uv run python training/asr/kaggle_asr.py --model vinai/PhoWhisper-medium --train-args "--epochs 2" --save-merged
-# Transcript chia đôi cho SFT (chạy thêm bản đổi vai a/b)
+# ASR: PhoWhisper-medium + LoRA, 2 epoch, xuất bản đã gộp (đúng các cờ của mô hình đang dùng)
+uv run python training/asr/kaggle_asr.py --model vinai/PhoWhisper-medium \
+    --train-args "--epochs 2 --eval-every 40 --batch 8 --accum 2" --save-merged
+# Transcript chia đôi cho SFT: hai kernel đổi vai, mỗi kernel học một nửa train_ids rồi nhận dạng nửa kia (val_oof.jsonl)
 uv run python training/asr/kaggle_asr.py --model vinai/PhoWhisper-medium --slug lifemate-asr-oof-a \
     --train-args "--ids analysis/splits/oof_fold_a.txt --epochs 2" --eval-ids analysis/splits/oof_fold_b.txt
+uv run python training/asr/kaggle_asr.py --model vinai/PhoWhisper-medium --slug lifemate-asr-oof-b \
+    --train-args "--ids analysis/splits/oof_fold_b.txt --epochs 2" --eval-ids analysis/splits/oof_fold_a.txt
 # SFT agent: dựng dữ liệu bằng chính prompt của lifemate/agent.py, QLoRA, gộp, đo trên val
 uv run python training/agent/kaggle_sft.py --build-args "--keep-holdout-refs" --train-args "--epochs 2" --save-merged   # v0
 uv run python training/agent/kaggle_sft.py --asr-dataset mattmoon31/zac2026-asr-oof-transcripts \
     --build-args "--asr-frac 0.5 --mask-frac 0.3" --train-args "--epochs 2" --save-merged --eval-args "--time-limit 75" \
     --slug lifemate-agent-sft-v1                                                                                  # v1
 ```
+
+Transcript chia đôi: `oof_fold_a.txt` / `oof_fold_b.txt` (622 / 623 mẫu) chia `train_ids` theo seed 2026; mỗi kernel dùng
+đúng công thức ASR ở trên nhưng chỉ học một nửa, rồi nhận dạng nửa kia như `scripts/predict.py` (lịch sử và lượt cuối), nên
+transcript có lỗi ASR thật (WER lượt cuối 12,3% và 12,2%). Hai file `val_oof.jsonl` (`{id, transcript, history}`) nối lại
+thành `asr_oof_train.jsonl`, 1.245 dòng, thêm trường `fold` chỉ để tra cứu; bản dùng cho SFT v1 có trong image ở
+`training_data/asr_oof_train.jsonl` (sha256 `44ed0364…`). Chỉ dùng `train_ids`, không dùng val hay test.
+
+### ASR không cần Kaggle
+
+Cần GPU NVIDIA (đỉnh 4,0 GB trên T4 với fp16), tập train của BTC, và mạng để cài thư viện và tải `vinai/PhoWhisper-medium`.
+Image chỉ có thư viện suy luận (không có `peft`, `audiomentations`), nên cài nhóm `asr` vào môi trường riêng; trong image thì
+chạy container có mạng và gắn tập train vào, như phần SFT bên dưới.
+
+```bash
+# Image đặt các biến này cho suy luận offline; bước train cần tải PhoWhisper gốc
+unset HF_HUB_OFFLINE TRANSFORMERS_OFFLINE LIFEMATE_ASR_MODEL
+UV_PROJECT_ENVIRONMENT=.venv-asr uv sync --frozen --extra asr
+D=<thư mục chứa train/ của BTC>
+# LoRA 2 epoch trên audio thật của train_ids; cuối bước tự gộp LoRA vào trọng số gốc: outputs/ft/asr-medium/merged
+.venv-asr/bin/python training/asr/finetune_asr.py --root $D --out outputs/ft/asr-medium --model vinai/PhoWhisper-medium \
+    --epochs 2 --eval-every 40 --batch 8 --accum 2
+# Đo trên 300 mẫu val bằng bản vừa gộp
+LIFEMATE_ASR_MODEL=outputs/ft/asr-medium/merged .venv-asr/bin/python analysis/eval_asr.py --root $D
+```
+
+- Siêu tham số (mặc định của `finetune_asr.py` cùng các cờ trên, đúng bản đang dùng): LoRA r 32, alpha 64, dropout 0,05 trên
+  q/k/v/out_proj, fc1, fc2 của cả encoder và decoder (34,6M tham số học); AdamW lr 5e-4, weight decay 0,01; lr tăng tuyến tính
+  trong 5% số bước đầu rồi giảm tuyến tính về 0; 8 câu × tích lũy 2 = 16 câu/bước, 2 epoch = 480 bước; fp16 autocast, gradient
+  checkpointing, cắt gradient ở 1,0; seed 2026.
+- Dữ liệu: audio lượt cuối và audio các lượt user trong lịch sử của `train_ids`, nhãn `audio_text`. 1.185 mẫu (3.847 câu) để
+  học, 60 mẫu (238 câu) giữ làm dev; cứ 40 bước đo loss trên dev và giữ checkpoint dev tốt nhất (bản đang dùng: bước 480, 0,233).
+- Tăng cường dữ liệu (audiomentations): nhiễu Gauss SNR 15–40 dB (xác suất 0,3), đổi tốc độ 0,9–1,1 (0,3), đổi cao độ ±2 nửa
+  cung (0,2), đổi âm lượng ±6 dB (0,3).
+- Gộp LoRA: `merge_and_unload()` rồi lưu fp16 safetensors kèm processor, 763.857.920 tham số như mô hình gốc; thư mục
+  `merged/` chính là `models/asr/` trong image. Gộp một adapter có sẵn: `kaggle_asr.py --adapter-from <kernel>`.
+- Mô hình đang dùng được train trên Kaggle T4 bằng đúng script này qua `kaggle_asr.py` (commit `d9c5289`; torch 2.13.0+cu129,
+  transformers 5.19.0, peft 0.21.2): 480 bước, 87 phút, đỉnh 4,0 GB.
+- Đã chạy thử lại 20 bước trên Kaggle T4 từ `main` (`ed8d761`), thêm `--max-steps 20 --warmup 1.2` để lr của 20 bước đầu giống
+  bản 2 epoch: loss dev ở bước 0 là 2,7550 (trùng), loss train ở bước 10 / 20 là 2,4435 / 1,1645, log bản đang dùng là
+  2,4435 / 1,1641.
 
 ### SFT v1 không cần Kaggle
 
