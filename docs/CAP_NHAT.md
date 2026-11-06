@@ -14,7 +14,7 @@ Claude bên Trí đếm trên **train**: 5.036 file audio (lượt cuối và l�
 
 ### Việc của Huy (theo thứ tự)
 
-1. **6–7/11: hoàn thiện phần ASR trong `README.md`, mở PR trước tối 7/11.** README đã có bảng mô hình (LoRA r 32), lệnh `kaggle_asr.py` và lệnh tạo transcript chia đôi. Còn thiếu:
+1. **Xong 6/11: PR #13 đã merge** (`0d43f00`; Trí sửa thêm một câu ở `8f04db1`: gợi ý từ vựng làm điểm cả pipeline *giảm*, 19,49 so với 20,83). Image sẽ build lại trước G3 để có README mới. Nội dung việc này lúc giao: **6–7/11: hoàn thiện phần ASR trong `README.md`, mở PR trước tối 7/11.** README đã có bảng mô hình (LoRA r 32), lệnh `kaggle_asr.py` và lệnh tạo transcript chia đôi. Còn thiếu:
    - WER val lượt cuối: zero-shot 28,7% → 2 epoch 12,0% (app đã thấy 10,2%, app chưa thấy 14,6%), cách đo (`analysis/eval_asr.py`, `val_ids`).
    - Siêu tham số thật của bản 2 epoch: lr, batch × tích lũy, augment, seed, dữ liệu gồm audio lượt cuối và lịch sử của `train_ids`, cách gộp LoRA vào trọng số.
    - Mục **"ASR không cần Kaggle"** giống mục "SFT v1 không cần Kaggle" của Phong: lệnh `training/asr/finetune_asr.py` chạy thẳng và lệnh gộp LoRA. **Chạy thử thật vài bước** (`--max-steps 20`, trên Kaggle T4, đóng code bằng `git archive` như `kaggle_asr.py`), so loss với log kernel 2 epoch rồi mới ghi vào README.
