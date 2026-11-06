@@ -2,6 +2,38 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 06/11/2026 — việc của Huy tới G3 (10/11)
+
+Sau G2 (đọc mục ngay dưới), phần ASR không đổi mô hình nữa. Việc của Huy là làm cho BTC tái tạo được bước train ASR và chắc rằng ASR không làm hỏng mẫu nào ở private test. Bắt đầu bằng `git switch main && git pull`.
+
+### Phát hiện: nhánh audio dài hơn 30 giây chưa từng chạy
+
+Claude bên Trí đếm trên **train**: 5.036 file audio (lượt cuối và lịch sử) đều là wav 16 kHz mono, dài 0,99–22,3 s (trung vị 4,1 s), không file nào dài quá 30 s. Một mẫu có tới 13 lượt audio. Vì vậy:
+- `lifemate/asr.py` có nhánh long-form cho audio dài quá 30 s, nhánh đổi tần số lấy mẫu (`np.interp`) và nhánh đưa về mono, nhưng **chưa nhánh nào từng chạy trên dữ liệu thật**.
+- Private test do BTC sinh giống train nên khả năng gặp không cao. Nhưng nếu gặp mà lỗi thì mẫu đó mất trắng điểm, cũng như chuyện tràn ngữ cảnh bên agent (PR #12).
+
+### Việc của Huy (theo thứ tự)
+
+1. **6–7/11: hoàn thiện phần ASR trong `README.md`, mở PR trước tối 7/11.** README đã có bảng mô hình (LoRA r 32), lệnh `kaggle_asr.py` và lệnh tạo transcript chia đôi. Còn thiếu:
+   - WER val lượt cuối: zero-shot 28,7% → 2 epoch 12,0% (app đã thấy 10,2%, app chưa thấy 14,6%), cách đo (`analysis/eval_asr.py`, `val_ids`).
+   - Siêu tham số thật của bản 2 epoch: lr, batch × tích lũy, augment, seed, dữ liệu gồm audio lượt cuối và lịch sử của `train_ids`, cách gộp LoRA vào trọng số.
+   - Mục **"ASR không cần Kaggle"** giống mục "SFT v1 không cần Kaggle" của Phong: lệnh `training/asr/finetune_asr.py` chạy thẳng và lệnh gộp LoRA. **Chạy thử thật vài bước** (`--max-steps 20`, trên Kaggle T4, đóng code bằng `git archive` như `kaggle_asr.py`), so loss với log kernel 2 epoch rồi mới ghi vào README.
+   - Transcript chia đôi: cách tạo (2 kernel đổi vai a/b), file trong image `training_data/asr_oof_train.jsonl` (sha256 `44ed0364…`), WER 12,3% / 12,2%.
+   - Ghi rõ **TTS đã thử nhưng không dùng** cho mô hình cuối (WER 11,4% nhưng cả pipeline 49,65 so với 50,76). Mục "Dữ liệu tổng hợp" hiện viết như thể TTS có dùng.
+   - Chế độ suy luận: greedy, fp16, lô 4, long-form khi audio dài quá 30 s.
+2. **7–8/11: thử ASR với audio bất thường, dựng từ audio train** (không dùng audio public test, luật 4). Viết `analysis/test_asr_edge.py` gọi đúng `lifemate.asr.transcribe`. Các ca cần thử:
+   - Audio dài: ghép audio train thành 35, 60 và 120 s.
+   - Audio ngắn và lạ: 0,1 s, 0,5 s, 3 s im lặng, 3 s nhiễu trắng.
+   - Định dạng khác: 8 / 44,1 / 48 kHz, stereo, PCM int16 / int24 / float32, flac.
+   - Âm lượng bất thường: rất nhỏ, bị clip.
+   - Một mẫu có 13+ lượt audio.
+
+   Ca nào cũng phải không lỗi và có thời gian hợp lý. Ghi bảng thời gian từng ca trên T4 (chạy được bằng `scripts/kaggle_t4.py` với script trong `analysis/`). Nếu có ca lỗi thì sửa `lifemate/asr.py`, nhưng phải chứng minh transcript của 300 mẫu val giống hệt trước khi sửa. Mở PR kèm bảng kết quả.
+3. **Buổi thuê GPU (Trí chốt ngày 7–8/11):** cùng Trí chạy image `lifemate:g2` trên GPU thuê. Phần ASR cần đo: thời gian ASR mỗi mẫu, nhất là mẫu nhiều lượt audio, và chạy `analysis/test_asr_edge.py` trong image. Danh sách việc khác ở mục 06/11 bên dưới.
+4. **11–12/11 (G4):** tải lại image nộp từ link Drive, so sha256, chạy thử. Đây là bước người thứ hai kiểm tra trước khi Trí gửi form.
+
+Mỗi việc một nhánh `huy/...` và một PR. Claude của Huy hỏi Huy trước khi push; Trí review rồi merge. Gặp gì cần Trí quyết thì nhắn qua Zalo.
+
 ## 06/11/2026 (rạng sáng) — G2: đóng băng tính năng; sửa lỗi vLLM không khởi động trên GPU Ampere/Blackwell
 
 **G2 đã đóng băng.** Từ nay `main` chỉ nhận sửa lỗi, tài liệu và các việc của Docker. Image cho giai đoạn 3: `lifemate:g2`, build từ `912814b`.
