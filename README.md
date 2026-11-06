@@ -85,7 +85,7 @@ Thời gian trên đo khi chỉ chạy ASR với lô 16. Trong pipeline dùng l�
 - PhoWhisper-large + LoRA 1 epoch: 12,3%, nhưng cả hệ 5,57B tham số (gần trần 6B) và ASR chiếm 4,6 GB ở mẫu 13 file.
 - Thêm 4.000 câu audio TTS khi fine-tune (mục Dữ liệu train): 11,4%, tên riêng không giảm, cả pipeline 49,65 so với 50,76.
 - Gợi ý từ vựng lấy từ input của mẫu (`LIFEMATE_ASR_VOCAB=1`): tên riêng sai 22% → 19% nhưng WER 12,0% → 12,1% và điểm cả
-  pipeline không tăng.
+  pipeline giảm (19,49 so với 20,83, cùng agent bản G1).
 - Chuẩn hóa số đọc bằng chữ sang chữ số (`LIFEMATE_ASR_NORMALIZE=1`): với mô hình LoRA thì WER xấu đi.
 - Mô hình khác khi chưa fine-tune: whisper-large-v3-turbo 33,9%, Qwen3-ASR-0.6B 34,5% (kém PhoWhisper-medium gốc);
   Qwen3-ASR-1.7B thực tế 2,04B tham số nên cả hệ vượt 6B.
