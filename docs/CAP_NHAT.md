@@ -2,6 +2,61 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 10/11/2026 (khuya) — việc của Huy và Phong ngày 11/11 và 12/11
+
+Đọc mục Test Solution ngay dưới trước. Tình hình tối 10/11:
+
+- Image định nộp chưa build lại, buổi thuê GPU chưa diễn ra. Trí sẽ review PR, build image ứng viên và gửi Test Solution của BTC (mỗi ngày 1 lượt, đóng 23:59 ngày 15/11).
+- **Thay đổi nào muốn vào image thì PR phải xong trước tối 11/11.** Từ 12/11 chỉ sửa khi Test Solution hoặc GPU thuê lộ ra lỗi.
+- Huy: việc 2 của mục 06/11 (`analysis/test_asr_edge.py`) chưa có nhánh nào trên GitHub.
+- Phong: `phong/readme-g3` (`ddf6b6e`, chỉ sửa README) đã push 9/11, gộp sạch với `main`, đang chờ Trí review. Phong không cần làm gì thêm với PR này trừ khi Trí nhận xét.
+
+### Huy
+
+**11/11: làm xong việc 2 của mục 06/11 (thử ASR với audio bất thường).**
+
+1. Nếu đã làm dở trên máy: push nhánh `huy/asr-edge` ngay, chưa xong cũng push.
+2. `analysis/test_asr_edge.py` gọi đúng `lifemate.asr.transcribe`, audio dựng từ audio **train** (luật 4). Đủ các ca của mục 06/11: dài 35 / 60 / 120 s; 0,1 s, 0,5 s, 3 s im lặng, 3 s nhiễu trắng; 8 / 44,1 / 48 kHz, stereo, int16 / int24 / float32, flac; rất nhỏ, bị clip; một mẫu 13+ lượt audio.
+3. Chạy trên Kaggle T4 bằng `scripts/kaggle_t4.py --split train --script analysis/test_asr_edge.py`, với đúng mô hình ASR của bản cuối (2 epoch).
+4. PR kèm bảng: mỗi ca một dòng, có lỗi không, transcript có hợp lý không, số giây trên T4.
+5. Ca nào lỗi hoặc chậm bất thường mới sửa `lifemate/asr.py`, và phải kèm bằng chứng transcript của 300 mẫu val giống hệt trước khi sửa. Không lỗi thì không sửa gì.
+
+**12/11: kiểm image định nộp (việc 4 của mục 06/11) và viết mô tả phần ASR.**
+
+1. Khi Trí gửi link Drive, MD5 và SHA-256: tải file, chạy `md5sum <file>` và `sha256sum <file>`, so cả hai. Lệch thì dừng và báo Trí.
+2. Máy có Docker: `docker load -i <file>`, rồi với `--network none` kiểm trong image (thư mục làm việc `/app`):
+   - có `README.md` (phần ASR như PR #13), `lifemate/`, `scripts/`, `training/`, `analysis/`, `models/asr`, `models/llm`;
+   - `sha256sum training_data/asr_oof_train.jsonl` bắt đầu bằng `44ed0364`;
+   - nhận dạng 5 file audio train bằng `lifemate.asr.transcribe` (gắn thư mục chứa `train/` vào `/data:ro`; không có GPU thì chạy CPU, chậm hơn) và so với transcript Huy đã có.
+3. Máy không có Docker: chỉ làm bước 1 và báo Trí.
+4. Viết mô tả phần ASR cho ô “Describe your solution” của form nộp (cả form tối đa 1.000 ký tự): tối đa 300 ký tự, một bản tiếng Việt và một bản tiếng Anh, gửi Trí qua Zalo.
+5. Buổi thuê GPU: Trí chưa chốt giờ; khi có thì làm như việc 3 của mục 06/11.
+
+### Phong
+
+**11/11: thử nhánh bớt schema với mô hình 4B thật.**
+
+Phần bớt schema của PR #12 mới chạy với LLM giả. Việc thử với mô hình thật nằm trong danh sách buổi thuê GPU, nhưng làm trước được trên Kaggle T4:
+
+1. Script `analysis/run_many_apps.py`, chạy bằng `scripts/kaggle_t4.py --split train --script analysis/run_many_apps.py`.
+2. Lấy khoảng 20 mẫu của `val_ids` (cả app đã thấy lẫn chưa thấy). Mỗi mẫu tạo thêm các bản cài 25, 34, 40 và 46 app bằng cách thêm app của catalog **train** vào `installed_apps` (như `context_for` trong `analysis/test_prompt_overflow.py`). Chạy đúng `run_agent` với transcript đúng.
+3. Chạy hai lần: hạn 25 s (mặc định) và hạn 75 s. Ở 25 s trên T4, prompt bị bớt theo giờ; ở 75 s mới bớt theo ngân sách 12.928 token như trên GPU nhanh của máy chấm.
+4. Báo theo từng mức số app: số bản lỗi (phải 0), số bản không có lời gọi nào, số bản vượt 30 s (phải 0), token prompt lớn nhất (phải ≤ 16.384), tỉ lệ bản còn đủ app của đáp án, điểm so với bản gốc.
+5. Chỉ dùng catalog và mẫu của train (luật 4).
+6. Có lỗi thì sửa theo kiểu sửa lỗi của G2: digest prompt lượt đầu của 300 mẫu val không đổi (`analysis/prompt_ids_digest.py`), `build_sft.py` vẫn ra sha256 `0cc6e2bc…`, PR trước tối 11/11. Không lỗi thì PR chỉ gồm script và bảng kết quả, mở trong ngày 12/11 cũng được.
+
+**12/11: xác nhận `main` trước khi Trí chốt image, viết mô tả phần Agent.**
+
+1. Sau khi các PR đã gộp, ở `main` mới nhất chạy lại: `analysis/test_prompt_overflow.py`, `analysis/test_block_rules.py`, `analysis/test_scorer.py`, `analysis/prompt_ids_digest.py` (so với digest lúc G2) và lệnh `build_sft.py` của README (sha256 `0cc6e2bc…`). Báo Trí commit đã kiểm.
+2. Viết mô tả phần Agent cho ô “Describe your solution”: tối đa 500 ký tự, một bản tiếng Việt và một bản tiếng Anh, gửi Trí qua Zalo.
+3. Nếu Trí gửi log của một lượt Test Solution lỗi ở bước chạy suy luận: tìm nguyên nhân phần agent, báo lại trước khi sửa.
+4. Buổi thuê GPU: Trí chưa chốt giờ; khi có thì cùng chạy các lệnh train phần Agent của README trong container (vài bước).
+
+### Chung
+
+- Không đổi mô hình, không sửa `scripts/predict.py` và Dockerfile, không dùng gì của public test (luật 4).
+- Mỗi việc một nhánh và một PR; Claude hỏi trước khi push; cần Trí quyết thì nhắn Zalo.
+
 ## 10/11/2026 (đêm) — BTC mở Test Solution (thử Docker image trên máy BTC); checksum nộp là MD5
 
 BTC gửi email lúc 11:11 ngày 10/11. Chi tiết và nguồn của từng điểm nằm ở mục 18 của `docs/Ho-so-chien-luoc.md`.
