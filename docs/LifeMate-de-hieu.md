@@ -71,7 +71,8 @@ Hãy hình dung cuộc thi như một kỳ thi nấu ăn: có sách bài tập, 
 | Đóng băng (freeze) | Khóa giải pháp, không được sửa nữa | Sau khi nộp solution, đội chỉ chạy lại đúng hộp đó trên private test |
 | Tái lập (reproducibility) | Chạy lại thì ra đúng kết quả cũ | Nếu lần chạy lại lệch, BTC chạy 5 lần và lấy điểm trung bình (xem mục 7) |
 | Phân định đồng hạng | Luật khi hai đội bằng điểm | Chấm lại bằng F1, bỏ qua hash; vẫn bằng thì đội chạy nhanh hơn thắng |
-| Checksum | “Tem niêm phong” của một file lớn | Gửi kèm link Google Drive để BTC biết file tải về không hỏng (xem mục 10) |
+| Checksum | “Tem niêm phong” của một file lớn | Gửi kèm link Google Drive để BTC biết file tải về không hỏng; BTC hỏi loại MD5 (xem mục 10) |
+| Test Solution | Gửi “hộp cơm” cho giám khảo mở thử trước ngày nộp: họ chỉ báo hộp có chạy được không, không chấm điểm | Tab trên Portal, mở tới 23:59 ngày 15/11, mỗi ngày 1 lượt; cần link Drive và MD5 của image; không tính vào 2 lượt nộp solution |
 | Gian lận | Làm trái luật để có điểm | Đọc `state.json`, gán nhãn tay cho tập test, gọi API ngoài khi suy luận, chia sẻ code riêng với đội khác |
 
 ## 3. Từ điển 2 — AI và mô hình
@@ -413,10 +414,11 @@ Bài học: hash chỉ “quan tâm” những thứ thật sự thay đổi ng�
 
 ### Checksum
 
-Checksum dùng cùng SHA-256 nhưng áp cho **một file**. Docker image nặng nhiều GB; khi BTC tải từ Google Drive về, họ tính SHA-256 của file và so với con số đội gửi. Khớp nhau nghĩa là file không bị hỏng hay thiếu trên đường tải — giống tem niêm phong còn nguyên.
+Checksum cũng là một hash, nhưng áp cho **một file**. Docker image nặng nhiều GB; khi BTC tải từ Google Drive về, họ tính hash của file và so với con số đội gửi. Khớp nhau nghĩa là file không bị hỏng hay thiếu trên đường tải — giống tem niêm phong còn nguyên. BTC hỏi loại MD5 (32 ký tự hex): form nộp solution và tab Test Solution đều có ô “Checksum MD5”. MD5 là loại hash cũ và ngắn hơn SHA-256, không còn đủ an toàn để chống giả mạo nhưng vẫn đủ để phát hiện file hỏng khi tải. Đội tính thêm SHA-256 để tự đối chiếu khi một người khác tải lại file.
 
 ```bash
-sha256sum lifemate_solution.tar.gz   # in ra 64 ký tự + tên file; gửi dãy này kèm link Drive
+md5sum lifemate_solution.tar.gz      # in ra 32 ký tự + tên file; dán dãy này vào ô “Checksum MD5” của BTC, kèm link Drive
+sha256sum lifemate_solution.tar.gz   # in ra 64 ký tự + tên file; đội tự đối chiếu khi tải lại file
 ```
 
 ## 11. Kích thước mô hình, bộ nhớ GPU và thời gian — phép tính nhẩm

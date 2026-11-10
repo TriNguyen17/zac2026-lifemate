@@ -2,6 +2,33 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 10/11/2026 (đêm) — BTC mở Test Solution (thử Docker image trên máy BTC); checksum nộp là MD5
+
+BTC gửi email lúc 11:11 ngày 10/11. Chi tiết và nguồn của từng điểm nằm ở mục 18 của `docs/Ho-so-chien-luoc.md`.
+
+- **Test Solution:** Portal → LifeMate → tab “Test Solution”. Nhập link Google Drive của file image và **Checksum MD5**, bấm Submit Test. BTC tải file, so checksum, nạp image, chạy suy luận rồi kiểm tra file output. Một lượt có thể mất vài giờ, tới 24 giờ.
+- **Hạn mức:** mỗi đội 1 lượt mỗi ngày (tính theo ngày GMT+7), đóng **23:59 ngày 15/11**. Lỗi về link, checksum hay tải file thì được làm lại, tối đa 5 lần. Kết quả không tính vào 2 lượt nộp chính thức và không dùng để chấm.
+- **Lượt lỗi xem được log, lượt qua thì không.** Lỗi: có lý do và tối đa 2.000 dòng log cuối. Qua: chỉ có “Test passed” và tổng thời gian thử, không có điểm.
+- **Checksum BTC hỏi là MD5, không phải SHA-256.** Tab Test Solution và form Solution Submission đều có ô “Checksum MD5” (32 ký tự hex). Từ nay mỗi file image tính cả `md5sum` (cho BTC) và `sha256sum` (đội tự đối chiếu).
+- **Trang FAQ:** BTC gom câu hỏi thường gặp vào một trang, link nằm trong email gửi Trí. Trí đọc rồi chép các câu liên quan vào mục 18.
+
+### Hai điều cần biết khi đọc kết quả
+
+- **“Test passed” chưa chứng minh mô hình chạy đúng.** `scripts/predict.py` bắt mọi lỗi và vẫn ghi đủ dòng (luật 9). Nếu LLM nạp hỏng, `get_llm()` báo lỗi ở mọi mẫu: file kết quả toàn dòng rỗng nhưng đúng định dạng, container thoát bình thường. BTC có thể báo “passed” và đội không xem được log. Buổi chạy image trên GPU thuê vì vậy vẫn cần. Trí chưa quyết có cho `predict.py` thoát với mã lỗi khi mô hình không nạp được hay không.
+- **Form nộp chính thức có thể chỉ mở trong ngày 16/11.** Mã giao diện cổng thi (đọc ngày 10/11) chỉ hiện nút “Submit solution” từ 0:00 tới 23:59 ngày 16/11. Đây chưa phải thông báo của BTC; Trí sẽ hỏi. Nếu đúng vậy thì 12/11 (G4) là ngày chốt image và qua Test Solution, còn form gửi sáng 16/11.
+
+### Tình trạng image
+
+Trên Drive đội mới có bản thử upload `noi-bo/lifemate_v1_thu-upload_0511.tar.gz` (14,67 GB, MD5 `3c80fdbee4a6b95a32c412c388054fb7`, SHA-256 `b1b25ee1…`). Bản này build trước bản sửa FlashInfer (`912814b`), nên một lượt thử với nó chỉ kiểm được link, checksum, `docker load` và định dạng output. Image định nộp (build từ `main` hiện tại, có README mới) chưa có trên Drive.
+
+### Việc đổi theo
+
+- **Trí:** build và upload image định nộp, gửi Test Solution mỗi ngày một lượt (11–15/11) tới khi “Test passed”, ghi kết quả từng lượt vào file này. Đọc trang FAQ. Hỏi BTC ba điều ở cuối mục 18.
+- **Huy** (việc 4 của mục 06/11): khi tải lại image nộp từ link Drive, so **cả MD5 lẫn SHA-256** với số Trí gửi (`md5sum <file>`, `sha256sum <file>`) rồi mới chạy thử. Ngày làm theo lịch Trí báo.
+- **Phong:** chưa có việc mới. Nếu một lượt thử lỗi ở bước chạy suy luận, Trí gửi log để Phong xem phần agent.
+- G2 vẫn đóng băng: không ai sửa `predict.py` hay Dockerfile vì thông báo này khi Trí chưa quyết.
+- Hồ sơ rev 173: thêm mục 18, thêm việc “Chạy Test Solution” vào giai đoạn 3 của checklist, sửa bước tạo checksum ở giai đoạn 4 (MD5 và SHA-256). Bản giải thích (`LifeMate-de-hieu.md`) mục 2 và mục 10: checksum BTC hỏi là MD5, thêm dòng Test Solution.
+
 ## 06/11/2026 — việc của Huy tới G3 (10/11)
 
 Sau G2 (đọc mục ngay dưới), phần ASR không đổi mô hình nữa. Việc của Huy là làm cho BTC tái tạo được bước train ASR và chắc rằng ASR không làm hỏng mẫu nào ở private test. Bắt đầu bằng `git switch main && git pull`.

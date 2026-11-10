@@ -288,7 +288,7 @@ Trong lúc BTC chưa trả lời các câu hỏi dưới đây, cả đội dùn
 | 30 giây có tính thời gian nạp mô hình không | nạp và làm nóng mô hình trước vòng lặp; ghi lại thời gian nạp | nếu BTC tính cả khởi động: đưa cache `torch.compile` vào image hoặc bật `enforce_eager` |
 | Chạy song song nhiều mẫu | không: tuần tự từng mẫu, mỗi mẫu một ToolEnv | đúng với mọi cách tính giờ |
 | Giấy phép thư viện CUDA của NVIDIA (không phải OSI) | chỉ dùng các gói pip NVIDIA mà torch và vLLM kéo theo | không thêm phần mềm đóng nào khác |
-| Cách gắn `/data`, hình thức nộp image | `predict.py` tự nhận cả hai kiểu gắn; chuẩn bị `docker save` kèm checksum | làm lại theo hướng dẫn Docker khi BTC công bố |
+| Cách gắn `/data`, hình thức nộp image | `predict.py` tự nhận cả hai kiểu gắn; chuẩn bị `docker save` kèm checksum MD5 (mục 18) | làm lại theo hướng dẫn Docker khi BTC công bố |
 | Mô hình | Qwen3-4B-Instruct-2507 (Apache-2.0) và PhoWhisper-medium (BSD-3), khoảng 4,8B tham số; greedy, seed cố định | trong giới hạn LLM dưới 5B, cả hệ dưới 6B |
 
 ## 3. Dữ liệu LifeMate sau khi giải nén
@@ -466,13 +466,14 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [x] Kiểm tra giấy phép OSI của mọi mô hình và thư viện (A) — xong 1/11 (scripts/check\_licenses.py, chạy trong image): 201 gói, 178 giấy phép OSI, 23 thư viện CUDA của NVIDIA (giấy phép NVIDIA, cần cho GPU; đã thêm câu hỏi cho BTC); PhoWhisper-medium BSD-3-Clause, Qwen3-4B-Instruct-2507 Apache-2.0
 - [ ] README: mô hình đã dùng, cách train, cách chạy; ghi nguồn dữ liệu “challenge.zalo.ai” theo điều 4.1 (cả đội) — 1/11: bản đầy đủ trong README.md (dbfaf84), cập nhật khi chốt mô hình cuối
 - [ ] Thuê GPU 24 GB trên RunPod hoặc Vast.ai khoảng 3–5 giờ (\~$2–4, tức 50.000–100.000 đ) để chạy thử Docker image và đo thời gian gần giống máy chấm. Chọn loại on-demand (không bị ngắt); ưu tiên A10 24 GB vì chậm hơn A30, đạt trên A10 là chắc chắn đạt (C)
+- [ ] Chạy Test Solution của BTC (Portal → LifeMate → tab Test Solution) với đúng file image định nộp, tới khi báo “Test passed”: mỗi ngày 1 lượt, đóng 23:59 ngày 15/11; cần link Drive công khai của file và MD5 (mục 18) (C)
 - [ ] **Image chạy được offline** — mốc G3, 10/11
 
 ### Giai đoạn 4 — Nộp giải pháp (11–12/11)
 
-- [ ] `docker save` → nén → tạo checksum SHA-256 → upload Google Drive, bật link công khai (C). Trước khi save: gắn git tag cho commit nộp, ghi image ID và tên mô hình vào CAP\_NHAT, đặt tên file theo phiên bản (vd. lifemate\_v1\_1211.tar.gz, không dùng tên chung), không sửa gì sau lần chạy thử cuối trên GPU thuê; người thứ hai so checksum trước khi gửi form (bài học nộp nhầm file ngày 1/11 và mục 16)
+- [ ] `docker save` → nén → tạo checksum MD5 (ô “Checksum MD5” của form BTC và của Test Solution, mục 18) và SHA-256 (đội tự đối chiếu) → upload Google Drive, bật link công khai (C). Trước khi save: gắn git tag cho commit nộp, ghi image ID và tên mô hình vào CAP\_NHAT, đặt tên file theo phiên bản (vd. lifemate\_v1\_1211.tar.gz, không dùng tên chung), không sửa gì sau lần chạy thử cuối trên GPU thuê; người thứ hai so checksum trước khi gửi form (bài học nộp nhầm file ngày 1/11 và mục 16)
 - [ ] Một người khác tải lại từ link, kiểm checksum và chạy thử (A)
-- [ ] Gửi form “Solution Submission” kèm code train, code suy luận, dữ liệu — mốc G4, 12/11 (C)
+- [ ] Gửi form “Solution Submission” kèm code train, code suy luận, dữ liệu — mốc G4, 12/11 (C). 10/11: theo giao diện cổng thi, nút “Submit solution” chỉ hiện trong ngày 16/11 (mục 18); nếu BTC không mở sớm hơn thì 12/11 là ngày chốt image và qua Test Solution, form gửi sáng 16/11
 - [ ] 13–16/11 là thời gian đệm; chỉ dùng lượt nộp thứ hai khi có lỗi nghiêm trọng
 
 ### Sau khi nộp
@@ -1000,4 +1001,45 @@ BTC xác nhận hạn nộp Docker là 23:59 ngày 16/11 và yêu cầu image ch
 | Tất định | LifeMate: seed cố định, greedy; chạy lại mà khác thì điểm là trung bình 5 lần | Đã kiểm 100/100 mẫu trùng hash |
 | Giấy phép | Yêu cầu giấy phép OSI cho cả trọng số mô hình lẫn mã nguồn; tài nguyên khác phải xin phép bằng văn bản trước 16/11 | Hai mô hình gốc đạt (BSD-3, Apache-2.0) |
 | Private test | `zaic_tools` của private test sẽ không còn `get_state` và các hàm tương tự, chỉ truy cập qua hàm của môi trường | Đội không dùng các hàm này |
-| Thử Docker trước hạn | BTC đang dựng môi trường để các đội tự kiểm tra Docker trước hạn; hướng dẫn đóng gói công bố trong tuần | Dùng môi trường này khi có, bên cạnh GPU thuê |
+| Thử Docker trước hạn | BTC đang dựng môi trường để các đội tự kiểm tra Docker trước hạn; hướng dẫn đóng gói công bố trong tuần | Đã mở ngày 10/11: tab Test Solution trên Portal, mỗi ngày 1 lượt, đóng 23:59 ngày 15/11 (mục 18) |
+
+## 18. Thông báo của BTC ngày 10/11: Test Solution và trang FAQ
+
+BTC mở tính năng Test Solution để đội chạy thử Docker image trong môi trường của BTC trước hạn nộp: mỗi ngày 1 lượt, đóng 23:59 ngày 15/11, checksum phải là MD5. Bảng đầu lấy từ email BTC gửi 11:11 ngày 10/11. Bảng thứ hai đọc từ mã giao diện công khai của challenge.zalo.ai ngày 10/11: chưa phải thông báo chính thức, BTC có thể đổi.
+
+| Nội dung | BTC thông báo (email 10/11) | Ảnh hưởng tới đội |
+| --- | --- | --- |
+| Trang FAQ | BTC gom các câu hỏi thường gặp vào trang “Các câu hỏi thường gặp Zalo AI Challenge 2026” (link trong email) và cập nhật thường xuyên: thao tác trên website và giải đáp chuyên môn về đề | Trí đọc, chép các câu về Docker, máy chấm và giấy phép vào mục này; đọc lại trước khi gửi form |
+| Test Solution | Portal → chọn đề LifeMate → tab “Test Solution”: nhập Google URL và Checksum MD5 của Docker image rồi bấm Submit Test. Mục đích: phát hiện lỗi sớm như thiếu thư viện, sai định dạng output | Đây là môi trường thử BTC hứa ở buổi Zoom 3/11 (mục 17), và là cách duy nhất để chạy image trong môi trường của BTC trước khi chấm |
+| Kết quả | Lỗi thì bấm “View full log” để xem log xử lý; thành công thì không hiện log | Lượt thành công không cho biết điểm hay thời gian từng mẫu |
+| Giá trị | Chỉ để kiểm tra thử: không tính vào 2 lượt nộp chính thức, không dùng để chấm | Thử không ảnh hưởng xếp hạng |
+| Hạn mức | Mỗi đội 1 lượt chạy thử mỗi ngày; được làm lại tối đa 5 lần khi lỗi kỹ thuật về link, checksum hoặc tải file | Còn 5 lượt cho 11–15/11 |
+| Hạn đóng | 23:59 (GMT+7) ngày 15/11 | Lượt thử cuối là ngày 15/11, một ngày trước hạn nộp |
+
+| Điểm | Giao diện cổng thi cho thấy (đọc 10/11) | Ảnh hưởng tới đội |
+| --- | --- | --- |
+| Checksum | Ô “Checksum MD5” có ở cả tab Test Solution lẫn form Solution Submission; phải đủ 32 ký tự hex | Dán MD5 vào form, không dán SHA-256 |
+| Link | Mẫu trong ô nhập: `https://drive.google.com/file/d/<id>/view` | Link tới chính file image, không phải thư mục; file bật “Bất kỳ ai có đường liên kết” |
+| Các bước của một lượt thử | Bảy bước có thể báo lỗi, theo thứ tự trong mã: nhận link → tải file → so checksum → kiểm tra image → nạp image → chạy suy luận → kiểm tra file output | Năm bước đầu kiểm link và cách đóng gói; hai bước cuối kiểm `predict.py` và `submission.jsonl` |
+| Thời gian chờ | “Có thể mất vài giờ, tới 24 giờ”; được đóng trang trong lúc chờ | Gửi sớm trong ngày; kết quả có thể sang hôm sau mới có |
+| Khi qua | “Test passed. Your solution runs correctly”, kèm tổng thời gian thử; ghi rõ bản này chưa được nộp | Thử xong vẫn phải gửi form chính thức |
+| Khi lỗi | “Test failed. Your solution did not run”, kèm lý do và tối đa 2.000 dòng log cuối | Chép log về trước khi gửi lượt mới |
+| Trả lượt | Lỗi trước khi chạy giải pháp thì được trả lại lượt của ngày | Khớp “5 lần làm lại” trong email |
+| File đã thử | Gửi lại file đã thử thì hiện kết quả cũ, không chạy lại | Không dùng lượt mới để chạy lại cùng một file |
+| Ngày tính lượt | Theo ngày GMT+7; 0:00 có lượt mới | Lượt không dùng trong ngày thì mất |
+| Form nộp chính thức | Nút “Submit solution” chỉ hiện từ 0:00 tới 23:59:59 ngày 16/11. Form gồm Google url, Checksum MD5 và mô tả giải pháp tối đa 1.000 ký tự | Nếu BTC không mở sớm hơn, form không gửi được ngày 12/11. Khi đó 12/11 là ngày chốt image và qua Test Solution, còn form gửi sáng 16/11. Trí hỏi BTC |
+| Private test | Mốc mở trong mã và trên timeline trang chủ là 11:00 ngày 20/11; tài liệu đội ghi 9:00 theo trang đề | Kiểm lại trên trang Timeline |
+
+**Cách đội dùng Test Solution**
+
+1. Thử đúng file sẽ nộp. Sau lượt “Test passed” cuối cùng không build, không nén lại: file gửi form phải cùng MD5 với file đã qua.
+2. Sau khi nén, tính cả hai: `md5sum <file>` (dán vào ô Checksum MD5) và `sha256sum <file>` (đội đối chiếu khi tải lại).
+3. Bật “Bất kỳ ai có đường liên kết” cho file trước khi bấm Submit Test, tắt khi lượt thử có kết quả. Link chỉ gửi cho BTC.
+4. “Test passed” chưa chứng minh mô hình chạy đúng. `scripts/predict.py` bắt mọi lỗi và vẫn ghi đủ dòng (luật 9); nếu LLM nạp hỏng, `get_llm()` báo lỗi ở mọi mẫu, file kết quả toàn dòng rỗng nhưng đúng định dạng, container vẫn thoát bình thường. Khi đó BTC có thể báo “passed” và đội không xem được log. Buổi chạy image trên GPU thuê vì vậy vẫn cần. Chờ Trí quyết: có cho `predict.py` thoát với mã lỗi khi mô hình không nạp được hay không.
+5. Lượt lỗi: chép log vào `noi-bo/` trên Drive đội, sửa, rồi mới gửi lượt mới.
+
+**Cần hỏi BTC**
+
+- Form Solution Submission có mở trước ngày 16/11 không.
+- Test Solution chạy trên dữ liệu nào, bao nhiêu mẫu, trên GPU nào.
+- Giờ mở private test ngày 20/11: 9:00 hay 11:00.
