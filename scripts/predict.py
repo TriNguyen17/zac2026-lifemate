@@ -11,6 +11,9 @@ Bám theo mục 0 của Hồ sơ chiến lược:
 - Luật 2, 3: mỗi mẫu đúng một ToolEnv; dòng nộp lấy nguyên env.get_tool_calls() và env.get_state_hash().
 - Luật 9: mỗi mẫu có hạn chót (mặc định 25 giây) và được bọc try/except; lỗi hay hết giờ vẫn ghi đủ một dòng.
 - Luật 4: chỉ đưa id, audio, context, history (đã bỏ audio_text) vào pipeline; không bao giờ đưa label.
+
+Mã thoát: 0 khi chạy bình thường (kể cả khi vài mẫu lỗi). 1 khi LLM không nạp được hoặc mọi mẫu đều lỗi: file kết quả vẫn
+ghi đủ dòng trước khi thoát, nhưng nó gần như rỗng, nên phải báo lỗi để người chạy (vd. Test Solution của BTC) thấy log.
 """
 import argparse
 import json
@@ -145,6 +148,15 @@ def main():
     print(f"{len(items)} dòng -> {out} | split={split} | nạp mô hình {load_time:.1f}s | lỗi {errors} | "
           f"thời gian/mẫu TB {sum(times) / max(len(times), 1):.2f}s, chậm nhất {max(times, default=0):.2f}s, "
           f"vượt {args.time_limit:g}s {slow}, vượt 30s (mất điểm) {lost}")
+
+    # File đã ghi đủ dòng (luật 9). Nếu LLM không nạp được hoặc mọi mẫu đều lỗi thì file gần như rỗng dù đúng định dạng:
+    # thoát với mã lỗi để lần chạy không bị coi là thành công.
+    llm_error = getattr(agent, "_LLM_ERROR", None)
+    if llm_error is not None or (items and errors == len(items)):
+        reason = f"LLM không nạp được: {llm_error!r}" if llm_error is not None else "mọi mẫu đều lỗi"
+        print(f"LỖI NGHIÊM TRỌNG: {reason}. File {out} đã ghi đủ {len(items)} dòng nhưng không dùng được; xem log ở trên.",
+              file=sys.stderr, flush=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
