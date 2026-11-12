@@ -2,6 +2,49 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 12/11/2026 (khuya) — PR #14 và #15 đã gộp; `predict.py` thoát mã lỗi khi LLM hỏng; lịch 13–15/11
+
+Mốc G4 (12/11) trễ: image định nộp chưa build, buổi thuê GPU chưa diễn ra. Test Solution còn 3 lượt (13, 14, 15/11). Hạn nộp chính thức vẫn là 23:59 ngày 16/11. `main` hiện tại: `5f0d354`.
+
+- **PR #14** (Phong, README) đã gộp (`c91316e`). **PR #15** (Phong, `analysis/run_many_apps.py` và `analysis/many_apps_results.md`) đã gộp (`5ab963f`). Cả hai không đổi code suy luận.
+- **`scripts/predict.py` thoát mã 1 khi LLM không nạp được hoặc mọi mẫu đều lỗi** (`5f0d354`, Trí duyệt 12/11). File kết quả vẫn ghi đủ dòng trước khi thoát. Lần chạy bình thường, kể cả khi vài mẫu lỗi, vẫn thoát 0 và đầu ra không đổi. Lý do: trước đây nếu vLLM hỏng thì file vẫn đúng định dạng, Test Solution báo “Test passed” và đội không xem được log; giờ lượt thử sẽ báo lỗi kèm log trên chính máy BTC. Đã thử ngoài Docker trên RTX 5070: LLM nạp hỏng thì thoát 1 và đủ 3 dòng; mô hình thu nhỏ chạy bình thường thì thoát 0, 0 lỗi. Chưa thử trong image.
+- **Image định nộp build ngay từ `main`, không chờ bản sửa audio dài của Huy** (Trí chốt 12/11).
+
+### Thử nhiều app với mô hình 4B thật (Phong, PR #15)
+
+20 mẫu val × 5 mức số app, Kaggle T4, transcript đúng, thời gian chưa gồm ASR. Bảng đầy đủ: `analysis/many_apps_results.md`.
+
+| Mức app | Điểm ở 25 s | Điểm ở 75 s | Không lời gọi (25 s / 75 s) | Bản bị bớt schema | Prompt lượt đầu đưa vào mô hình ở 75 s |
+|---|---|---|---|---|---|
+| gốc (4–14 app) | 57,33 | 62,33 | 0 / 0 | 0 | 2.859–6.425 |
+| 25 | 0,00 | 64,95 | 20 / 0 | 0 | 8.695–11.780 |
+| 34 | 13,33 | 22,33 | 12 / 5 | 8 | 11.484–12.452 |
+| 40 | 21,50 | 29,83 | 2 / 0 | 20 | 11.366–12.366 |
+| 46 (cả catalog) | 21,50 | 27,33 | 3 / 1 | 20 | 11.637–12.773 |
+
+- **Nhánh bớt schema của PR #12 chạy đúng với mô hình thật:** 0 lỗi ở cả 200 bản; ở hạn 25 s không bản nào vượt 30 s (chậm nhất 23,6 s); prompt cộng phần sinh lớn nhất 13.089 token, trong khi không bớt thì prompt lên tới 16.465 ở mức 46 app.
+- **Đủ giờ thì thêm app không làm mô hình kém đi:** 25 app ở 75 s được 64,95 (bản gốc 62,33). Mô hình hiếm khi đề xuất tool của app thêm vào (0–3 trong 20 bản mỗi mức).
+- **Trên T4 ở 25 s, prompt 8–12K token chưa bị bớt thì không kịp prefill:** mức 25 app cả 20 bản không có lời gọi; mức 34 app, đúng 12 bản không bị bớt cũng không có lời gọi. Đây là giới hạn đã ghi ngày 05/11. Train và val nhiều nhất 18 app (tối đa 7.890 token) nên không rơi vào vùng này.
+- **Ở 75 s, điểm các mức 34–46 app thấp chủ yếu vì T4:** prompt khoảng 12K token prefill gần hết giờ, 8–11 trong 20 bản dừng vì giờ dù còn đủ app của đáp án (20/20). Kernel 120 s cho ba mức này đang chạy để tách phần do T4.
+- **Chưa sửa gì.** Bớt schema theo giờ (`phong/trim-by-time`) chỉ xét khi có số đo prefill trên GPU của máy chấm hoặc GPU thuê.
+
+### Phong (13/11)
+
+1. Trên `main` từ `5f0d354`: chạy lại `test_prompt_overflow`, `test_block_rules`, `test_scorer`, `prompt_ids_digest` (so với digest lúc G2) và lệnh `build_sft.py` của README (sha256 `0cc6e2bc…`). `lifemate/agent.py` không đổi từ G2; `scripts/predict.py` chỉ thêm phần mã thoát. Báo Trí commit đã kiểm.
+2. Mô tả phần Agent cho ô “Describe your solution”: tối đa 500 ký tự, tiếng Việt và tiếng Anh, gửi Trí qua Zalo.
+3. Khi kernel 120 s xong: PR nhỏ thêm bảng vào `analysis/many_apps_results.md`.
+4. Nếu Test Solution báo lỗi ở bước suy luận, Trí gửi log để Phong xem phần agent.
+
+### Huy (13/11)
+
+1. **Hạn 12:00 ngày 13/11** cho nhánh `huy/asr-edge`: `analysis/test_asr_edge.py`, bảng kết quả, và bản sửa audio dài hơn 30 s kèm bằng chứng transcript 300 mẫu val giống hệt. Kịp và review đạt thì build lại image một lần cho lượt Test Solution 14/11. Không kịp thì image nộp không có bản sửa này (train không có audio nào dài quá 30 s).
+2. Mô tả phần ASR: tối đa 300 ký tự, tiếng Việt và tiếng Anh, gửi Trí qua Zalo.
+3. Khi Trí gửi link Drive, MD5 và SHA-256: kiểm image như mục 10/11 (khuya).
+
+### Trí + Claude
+
+Build image từ `main`, kiểm trong container (gồm cả hai ca mã thoát), upload Drive, gửi Test Solution lượt 13/11, gửi Huy link và checksum. Chốt buổi thuê GPU.
+
 ## 10/11/2026 (khuya) — việc của Huy và Phong ngày 11/11 và 12/11
 
 Đọc mục Test Solution ngay dưới trước. Tình hình tối 10/11:
