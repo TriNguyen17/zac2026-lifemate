@@ -2,6 +2,27 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 13/11/2026 (rạng sáng) — Claude bên Trí làm thay phần ASR của Huy; image định nộp build từ `0f3e2e1`
+
+Huy bận tới 13/11, nên việc 1 của Huy trong mục 12/11 (khuya) đã được làm thay. **Hạn 12:00 ngày 13/11 của Huy bỏ.** `main` hiện tại: `0f3e2e1` trở đi.
+
+- **Bài thử audio bất thường** (`analysis/test_asr_edge.py`, bảng ở `analysis/asr_edge_results.md`): 19 ca dựng từ audio `train_ids`, không ca nào lỗi. Đổi tần số lấy mẫu (8 / 44,1 / 48 kHz), stereo, int24, float32, flac, rất nhỏ, bị clip: transcript giống hệt file gốc. 13 và 26 file một lần gọi: đủ transcript.
+- **Sửa lỗi audio dài hơn 30 giây** (`lifemate/asr.py`, `f146ec8`): long-form theo timestamp của Whisper bỏ sót cả câu ở giữa file (file ghép 127 giây mất hai câu, WER 18,5%). Giờ file dài được cắt ở chỗ lặng thành đoạn 10–30 giây, nhận dạng như file ngắn rồi nối lại: WER 7,2%, nhanh hơn, hai lần chạy cùng transcript. Không thêm thư viện.
+- **Bằng chứng không đổi điểm:** transcript của 300 mẫu val, gọi `transcribe` đúng như `predict.py`, giống hệt từng byte trước và sau khi sửa. File tới 30 giây vẫn chạy đúng lô như cũ; train và val không có file nào dài hơn 30 giây.
+- **Chưa sửa:** audio không có tiếng nói (0,1 s, im lặng, nhiễu trắng) không lỗi nhưng mô hình bịa ra một câu. Train không có audio như vậy.
+- Số đo trên chạy ngoài Docker trên RTX 5070 Laptop của Trí, không phải T4.
+- **Image định nộp `lifemate:v2`** đang build từ `0f3e2e1`. Sau khi kiểm trong container, Trí upload và gửi Test Solution lượt 13/11.
+
+### Việc còn lại của Huy (khi rảnh, trước 15/11)
+
+1. Đọc lại `f146ec8` và `analysis/asr_edge_results.md`; thấy gì sai ở cách cắt thì báo Trí ngay.
+2. Khi Trí gửi link Drive, MD5 và SHA-256: kiểm image như mục 10/11 (khuya).
+3. Mô tả phần ASR cho form nộp: Claude bên Trí đã soạn nháp, Trí gửi qua Zalo để Huy sửa.
+
+### Phong
+
+Việc 13/11 giữ như mục 12/11 (khuya), nhưng chạy trên `main` từ `0f3e2e1` (có thêm bản sửa `lifemate/asr.py`; `lifemate/agent.py` vẫn không đổi từ G2).
+
 ## 12/11/2026 (khuya) — PR #14 và #15 đã gộp; `predict.py` thoát mã lỗi khi LLM hỏng; lịch 13–15/11
 
 Mốc G4 (12/11) trễ: image định nộp chưa build, buổi thuê GPU chưa diễn ra. Test Solution còn 3 lượt (13, 14, 15/11). Hạn nộp chính thức vẫn là 23:59 ngày 16/11. `main` hiện tại: `5f0d354`.
