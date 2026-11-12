@@ -26,7 +26,11 @@ BATCH_SIZE = int(os.environ.get("LIFEMATE_ASR_BATCH", "16"))
 DTYPE = os.environ.get("LIFEMATE_ASR_DTYPE", "float16")
 SEED = 2026
 SAMPLING_RATE = 16_000
-MAX_SHORTFORM = 30 * SAMPLING_RATE  # Whisper nghe một lần tối đa 30 giây; dài hơn thì chạy long-form
+MAX_SHORTFORM = 30 * SAMPLING_RATE  # Whisper nghe một lần tối đa 30 giây; dài hơn thì cắt ở chỗ lặng (_split_long)
+MIN_PIECE = 10 * SAMPLING_RATE      # đoạn cắt ra dài ít nhất 10 giây ...
+MIN_TAIL = 2 * SAMPLING_RATE        # ... và đoạn cuối còn ít nhất 2 giây
+SPLIT_FRAME = SAMPLING_RATE // 50   # khung 20 ms để đo năng lượng
+SPLIT_QUIET_FRAMES = 15             # chỗ lặng = 0,3 giây liền có năng lượng thấp nhất
 # Đổi số đọc bằng chữ sang chữ số theo kiểu câu gốc của train ("500 nghìn", "8 giờ kém 15", "26 độ"); xem normalize_numbers
 NORMALIZE = os.environ.get("LIFEMATE_ASR_NORMALIZE", "0") == "1"
 CT2 = os.path.isfile(os.path.join(MODEL, "model.bin"))  # thư mục CTranslate2; mô hình Transformers dùng *.safetensors / pytorch_model.bin
@@ -83,9 +87,26 @@ def _read(path: str) -> np.ndarray:
     return audio
 
 
+def _split_long(audio: np.ndarray) -> list[np.ndarray]:
+    """Cắt audio dài hơn 30 giây thành các đoạn 10–30 giây, mỗi nhát cắt ở giữa quãng 0,3 giây lặng nhất trong khoảng cho phép.
+    Long-form theo timestamp của Whisper bỏ sót cả câu ở giữa file (thử 12/11 với audio train ghép dài 127 giây: mất 2 câu,
+    WER 18,5%), nên mỗi đoạn được nhận dạng như một file ngắn rồi nối lại. Tất định: chỉ dùng numpy, bằng nhau thì lấy chỗ sớm nhất."""
+    pieces, start = [], 0
+    while len(audio) - start > MAX_SHORTFORM:
+        lo, hi = start + MIN_PIECE, min(start + MAX_SHORTFORM, len(audio) - MIN_TAIL)
+        n = (hi - lo) // SPLIT_FRAME
+        energy = np.square(audio[lo:lo + n * SPLIT_FRAME].astype(np.float64)).reshape(n, SPLIT_FRAME).mean(axis=1)
+        quiet = np.convolve(energy, np.ones(SPLIT_QUIET_FRAMES), mode="valid")
+        cut = lo + (int(np.argmin(quiet)) + SPLIT_QUIET_FRAMES // 2) * SPLIT_FRAME
+        pieces.append(audio[start:cut])
+        start = cut
+    pieces.append(audio[start:])
+    return pieces
+
+
 @torch.inference_mode()
 def _generate(model, processor, audios: list[np.ndarray], long_form: bool, prompt_ids=None) -> list[str]:
-    # long-form: không cắt ở 30 giây, pad theo đoạn dài nhất và để Whisper đi theo timestamp
+    # long_form=True (không cắt ở 30 giây, Whisper đi theo timestamp) không còn được transcribe dùng: xem _split_long
     pad = {"truncation": False, "padding": "longest"} if long_form else {}
     inputs = processor.feature_extractor(
         audios, sampling_rate=SAMPLING_RATE, return_tensors="pt", return_attention_mask=True, **pad
@@ -278,10 +299,17 @@ def transcribe(paths: list[str], vocab: list[str] | None = None) -> list[str]:
                 texts += _generate_qwen3(model, processor, audios[start:start + BATCH_SIZE])
         return [normalize_numbers(t) for t in texts] if NORMALIZE else texts
     texts = [""] * len(paths)
-    for long_form in (False, True):
-        group = [i for i, a in enumerate(audios) if (len(a) > MAX_SHORTFORM) == long_form]
-        for start in range(0, len(group), BATCH_SIZE):
-            batch = group[start:start + BATCH_SIZE]
-            for i, text in zip(batch, _generate(model, processor, [audios[i] for i in batch], long_form, prompt_ids)):
-                texts[i] = text
+    # File dài tới 30 giây: chạy theo lô như trước, thứ tự và thành phần lô không đổi
+    group = [i for i, a in enumerate(audios) if len(a) <= MAX_SHORTFORM]
+    for start in range(0, len(group), BATCH_SIZE):
+        batch = group[start:start + BATCH_SIZE]
+        for i, text in zip(batch, _generate(model, processor, [audios[i] for i in batch], False, prompt_ids)):
+            texts[i] = text
+    # File dài hơn 30 giây: cắt ở chỗ lặng, nhận dạng từng đoạn như file ngắn rồi nối lại
+    for i, audio in enumerate(audios):
+        if len(audio) > MAX_SHORTFORM:
+            pieces, parts = _split_long(audio), []
+            for start in range(0, len(pieces), BATCH_SIZE):
+                parts += _generate(model, processor, pieces[start:start + BATCH_SIZE], False, prompt_ids)
+            texts[i] = " ".join(part for part in parts if part)
     return [normalize_numbers(t) for t in texts] if NORMALIZE else texts

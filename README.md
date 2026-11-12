@@ -21,8 +21,9 @@ mà private test có app mới. Mọi lần đo ở `analysis/runs.csv`.
 
 1. **ASR** (`lifemate/asr.py`): PhoWhisper-medium đã gộp LoRA (bản 2 epoch), fp16, greedy (`num_beams=1`, `do_sample=False`,
    một giá trị `temperature=0`, không có dãy temperature dự phòng). Nhận dạng audio lượt cuối và audio các lượt user trong
-   lịch sử trong một lần gọi, theo lô 4 file (`LIFEMATE_ASR_BATCH=4` trong image). Audio dài hơn 30 giây chạy long-form theo
-   timestamp. Gợi ý từ vựng (`LIFEMATE_ASR_VOCAB=1`) và chuẩn hóa số (`LIFEMATE_ASR_NORMALIZE=1`) có code nhưng tắt (mục ASR).
+   lịch sử trong một lần gọi, theo lô 4 file (`LIFEMATE_ASR_BATCH=4` trong image). Audio dài hơn 30 giây được cắt ở
+   chỗ lặng thành các đoạn 10–30 giây, nhận dạng từng đoạn rồi nối lại (long-form theo timestamp của Whisper bỏ sót câu ở
+   giữa file; thử bằng `analysis/test_asr_edge.py`). Gợi ý từ vựng (`LIFEMATE_ASR_VOCAB=1`) và chuẩn hóa số (`LIFEMATE_ASR_NORMALIZE=1`) có code nhưng tắt (mục ASR).
 2. **Agent** (`lifemate/agent.py`): Qwen3-4B-Instruct-2507 đã gộp LoRA SFT v1, chạy bằng vLLM (fp16, greedy, `seed=2026`,
    `max_model_len=16384`, prefix cache). Prompt: system prompt cố định, schema của `sys.ask_missing_info` và các tool thuộc app
    đã cài, lịch sử hội thoại kèm `tool_results` (nén dần khi prompt quá dài), câu nói lượt cuối. Vòng lặp tối đa 8 lượt sinh:
