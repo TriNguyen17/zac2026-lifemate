@@ -16,6 +16,8 @@ Huy bận tới 13/11, nên việc 1 của Huy trong mục 12/11 (khuya) đã đ
 
 - **Phong đã kiểm `main` `15bc4e6`** (0:40 ngày 13/11; cùng code với `0f3e2e1` của image): `test_prompt_overflow`, `test_block_rules`, `test_scorer` qua; `prompt_ids_digest` 300/300 giống hệt digest lúc G2 (transcript đúng và ASR); `build_sft.py` ra 1.207 mẫu, sha256 `0cc6e2bc…`. Mô tả phần Agent đã gửi Trí; còn PR bảng 120 s.
 
+- **Bảng 120 s của bài thử nhiều app** (kernel của Phong, Claude bên Trí lập bảng; `analysis/many_apps_results.md`): không bản nào dừng vì giờ, nhưng điểm vẫn thấp hơn bản gốc 62,33: 34 app 44,00; 40 app 39,08; 46 app 35,08 (còn đủ app đáp án 20/20). Vậy với prompt 12.200–12.900 token, mô hình tự kém đi, không chỉ do T4 chậm; ở 25 app (tới 11.800 token) thì không kém. Dữ liệu SFT dài tối đa 10.240 token và 18 app. Chưa đổi gì: hạ ngân sách prompt là thay đổi sau G2, chỉ có 20 mẫu mỗi mức, và train không có mẫu nào trên 18 app. Phong không cần mở PR bảng 120 s nữa.
+
 ### Việc còn lại của Huy (khi rảnh, trước 15/11)
 
 1. Đọc lại `f146ec8` và `analysis/asr_edge_results.md`; thấy gì sai ở cách cắt thì báo Trí ngay.
