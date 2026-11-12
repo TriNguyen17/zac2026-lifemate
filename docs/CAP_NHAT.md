@@ -11,7 +11,8 @@ Huy bận tới 13/11, nên việc 1 của Huy trong mục 12/11 (khuya) đã đ
 - **Bằng chứng không đổi điểm:** transcript của 300 mẫu val, gọi `transcribe` đúng như `predict.py`, giống hệt từng byte trước và sau khi sửa. File tới 30 giây vẫn chạy đúng lô như cũ; train và val không có file nào dài hơn 30 giây.
 - **Chưa sửa:** audio không có tiếng nói (0,1 s, im lặng, nhiễu trắng) không lỗi nhưng mô hình bịa ra một câu. Train không có audio như vậy.
 - Số đo trên chạy ngoài Docker trên RTX 5070 Laptop của Trí, không phải T4.
-- **Image định nộp `lifemate:v2`** đang build từ `0f3e2e1`. Sau khi kiểm trong container, Trí upload và gửi Test Solution lượt 13/11.
+- **Image định nộp `lifemate:v2`** (image ID `af3dcd8167ce`, build từ `0f3e2e1`, tag git `image-v2`). Kiểm trong container `--network none` trên RTX 5070: ba bài test qua, `build_sft.py` ra `0cc6e2bc…`, `test_asr_edge.py` 19 ca không lỗi; mô hình thu nhỏ chạy hai lượt đều thoát 0 và ra file giống hệt; LLM hỏng thì thoát 1 và vẫn đủ dòng. Mô hình 4B thật chưa chạy trong image trên GPU nào.
+- **File nộp thử:** `lifemate_v2_1311.tar.gz`, 14.671.450.674 byte, MD5 `efef0f8c0f5139bf06371e1277fd4523`, SHA-256 `a0834f939d472c23001c154820b774cff93d540c9ce76e97746045ffbeea9166`. Trí upload lên Drive, gửi Test Solution lượt 13/11 và gửi link cho Huy.
 
 ### Việc còn lại của Huy (khi rảnh, trước 15/11)
 
