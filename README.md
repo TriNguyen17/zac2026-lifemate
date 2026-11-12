@@ -11,6 +11,7 @@ hình không nằm trong repo này.
 | | Điểm |
 |---|---|
 | Validation local, 300 mẫu (181 app đã thấy / 119 app chưa thấy), cả pipeline, Kaggle T4, 75 giây/mẫu | 50,86 (55,21 / 44,23) |
+| Như trên, ở giới hạn thật 25 giây/mẫu | 44,18 (45,45 / 42,26) |
 | Public test (lần nộp 4) | 45,65 |
 
 SFT v0 được 47,06 ở public, 50,76 (59,03 / 38,18) ở val. Đội vẫn chọn v1 + luật chặn vì nhóm app chưa thấy hơn 6 điểm,
@@ -28,8 +29,17 @@ mà private test có app mới. Mọi lần đo ở `analysis/runs.csv`.
    LLM đề xuất lời gọi → `env.validate` (sai thì cho sửa một lần) → luật chặn → `env.call` → đưa kết quả lại cho LLM. Dừng
    khi LLM trả lời "XONG", ngay sau `sys.ask_missing_info`, khi hết giờ, khi lời gọi vẫn sai schema sau lần sửa, hoặc khi luật
    chặn yêu cầu dừng (bảng ở mục Luật chặn). Luật chặn quyết định trước `env.call` nên lời gọi bị chặn không vào ToolEnv.
+
+   Người dùng cài rất nhiều app: nếu bỏ hết lịch sử mà prompt lượt đầu vẫn dài hơn 12.928 token (`PROMPT_BUDGET`), agent bỏ
+   schema của từng app, ít liên quan nhất trước (`trim_tools`), cho tới khi vừa cả token lẫn giờ. App có trong lịch sử giữ lâu
+   nhất, rồi tới app có từ khớp lời người dùng; `sys.ask_missing_info` không bao giờ bị bỏ; luật chặn vẫn dùng đủ schema. Cài đủ
+   46 app của train, 93,1% mẫu `train_ids` còn đủ app của đáp án (bỏ ngẫu nhiên: 60,1%; `analysis/trim_recall.py`). Train và val
+   nhiều nhất 18 app (tối đa 7.890 token khi bỏ lịch sử) nên chưa mẫu nào vào nhánh này, prompt của chúng không đổi. Gần trần
+   16.384 thì số token sinh tối đa giảm cho vừa thay vì dừng. Test không cần GPU: `analysis/test_prompt_overflow.py`.
 3. **Thời gian**: mỗi mẫu có hạn 25 giây (BTC cho 30). `warmup()` đo tốc độ prefill và sinh trên chính GPU đang chạy; trước
-   mỗi lượt sinh, agent ước thời gian (nhân hệ số an toàn 1,05) và dừng nếu không kịp.
+   mỗi lượt sinh, agent ước thời gian (nhân hệ số an toàn 1,05) và dừng nếu không kịp. Bản cuối trên Kaggle T4, 300 mẫu val:
+   trung bình 14,2 giây/mẫu, chậm nhất 23,8 giây, không mẫu nào quá 25 giây, không lỗi. Trên T4, giới hạn 25 giây cho điểm
+   thấp hơn giới hạn 75 giây (44,18 so với 50,86) vì agent phải dừng sớm hơn; máy chấm (A30 hoặc RTX 5090) nhanh hơn T4.
 4. **File nộp** (`scripts/predict.py`): mỗi mẫu đúng một `ToolEnv`; `tool_calls` lấy nguyên từ `env.get_tool_calls()`,
    `state_hash` từ `env.get_state_hash()`. Mẫu lỗi vẫn được ghi một dòng.
 
@@ -197,6 +207,11 @@ D=<thư mục chứa train/ của BTC>
 - Tham số mặc định của `sft_lora.py` là bộ đã dùng: r 16, alpha 32, lr 2e-4, tích lũy 16 câu/bước, chuỗi tối đa 10.240 token, seed 2026.
 - Mô hình đang dùng được train trên Kaggle T4 bằng đúng hai script này qua `training/agent/kaggle_sft.py`: 144 bước, khoảng
   8,1 giờ, `eval_loss` cuối 0,0531 trên 60 dòng giữ lại, mô hình gộp 4.022.468.096 tham số.
+- Đã chạy thử lại đúng khối lệnh này trên một Kaggle T4 sạch từ `main` (`0abd252`, code đóng bằng `git archive`), chỉ thêm
+  `--max-steps 20 --warmup 8` vào `sft_lora.py` để lr của 9 bước đầu giống bản 144 bước: mọi lệnh chạy xong; `build_sft.py` ra
+  1.207 dòng, sha256 `0cc6e2bc…` (trùng); loss train bước 1–2 trùng log bản đang dùng, bước 3–9 lệch tối đa 0,0011 (bước 4:
+  0,7342 so với 0,7331); từ bước 10 lr khác vì lịch cosine tính theo `max_steps`. Khoảng 200 giây/bước, đỉnh 4,65 GB, bản gộp
+  4.022.468.096 tham số.
 - Nếu đổi `lifemate/agent.py`, `sft_lora.py` sẽ dừng và yêu cầu chạy lại `build_sft.py`, để dữ liệu luôn khớp prompt lúc suy luận.
 
 ## Chạy
