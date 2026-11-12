@@ -229,12 +229,18 @@ uv run python analysis/scorer.py --root $D --submission outputs/val.jsonl --ids 
 Docker (trọng số đặt trong `../models/`, xem đầu `Dockerfile`):
 
 ```bash
-docker build --build-context models=../models -t lifemate:v1 .
-docker run --rm --network none --gpus all -v <thư mục chứa private_test/>:/data:ro -v $(pwd)/result:/app/result lifemate:v1
+docker build --build-context models=../models -t lifemate:v3 .
+docker run --rm --network none --gpus '"device=0"' -v <thư mục chứa private_test/>:/data:ro -v $(pwd)/result:/result \
+    lifemate:v3 /bin/bash /code/predict.sh
 ```
 
-- Lệnh mặc định đọc `/data`, ghi `result/submission.jsonl`. `/data` là thư mục split (chứa `<split>_tools_catalog.json`) hoặc
-  thư mục chứa nó đều chạy được; tên split tự nhận từ file catalog. Kiểu thứ nhất cần ghi được `/tmp` (symlink cho `ToolEnv`).
+- Cấu trúc trong image theo hướng dẫn Docker của BTC: code ở `/code`. `predict.sh` đọc `/data`, ghi `/result/submission.jsonl`
+  (tự tạo `/result`), mỗi dòng có thêm `time` (mili giây của mẫu), và in thời gian nạp mô hình, thời gian dự đoán ra stdout.
+  `predict_notebook.ipynb` (mở bằng `start_jupyter.sh`, cổng 9777, mật khẩu `zac2026`) dùng lại đúng các hàm của
+  `scripts/predict.py` và ghi `/result/jupyter_submission.jsonl`. `training_code/` gom mã nguồn và dữ liệu train.
+- `/data` là thư mục chứa thư mục split (vd. `/data/private_test/`) hoặc chính thư mục split (chứa
+  `<split>_tools_catalog.json`); tên split tự nhận từ file catalog. Kiểu thứ hai cần ghi được `/tmp` (symlink cho `ToolEnv`).
+- `predict.py` thoát mã 1 nếu LLM không nạp được hoặc mọi mẫu đều lỗi (file kết quả vẫn ghi đủ dòng).
 - `zaic_tools` nạp từ chính thư mục split (luật 7). Không đọc gì trong `<split>_environment/` ngoài việc tạo `ToolEnv`.
 - Image có sẵn mọi thư viện và trọng số, không cần mạng (luật 5).
 

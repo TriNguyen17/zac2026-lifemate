@@ -19,6 +19,7 @@ infer = [
   "faster-whisper",
   "ctranslate2",
   "transformers",
+  "jupyterlab>=4.6.4",
 ]
 # Huy: fine-tune và đánh giá ASR
 asr = [

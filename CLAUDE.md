@@ -12,7 +12,7 @@ Nếu một yêu cầu có thể vi phạm điều nào dưới đây, dừng l�
 8. Không đăng dữ liệu hay code lên nơi công khai; repo, HF, Kaggle đều private; không commit `data/` hay `*_environment/`.
 9. Mỗi mẫu phải xong trong 30 giây; quá giờ hoặc lỗi là 0 điểm. Bọc từng mẫu trong try/except, giới hạn thời gian (dừng vòng lặp agent ở ~25 giây), luôn ghi đủ một dòng cho mỗi mẫu bằng `env.get_tool_calls()` và `env.get_state_hash()` tại lúc dừng.
 10. Tất định: cố định seed Python/NumPy/PyTorch, greedy (temperature 0) cho cả LLM và ASR; Whisper chỉ truyền `temperature=0` (không dùng dãy fallback). vLLM `max_model_len=16384` (luật: ngữ cảnh LLM tối đa 16.384 token).
-11. Không gán cứng tên split hay đường dẫn: BTC gắn thư mục private test vào `/data`, lấy kết quả ở `result/submission.jsonl`. Tự nhận split từ `*_tools_catalog.json`; `ToolEnv` cần `<root>/<split>/<split>_environment/<id>/state.json`.
+11. Không gán cứng tên split hay đường dẫn: BTC gắn thư mục private test vào `/data`, chạy `/bin/bash /code/predict.sh` và lấy kết quả ở `/result/submission.jsonl` (hướng dẫn Docker của BTC). Tự nhận split từ `*_tools_catalog.json`; `ToolEnv` cần `<root>/<split>/<split>_environment/<id>/state.json`.
 
 ## Tài liệu đội
 - `docs/` chứa bản sao kế hoạch của đội (`Ho-so-chien-luoc.md`: luật, phân công, timeline, checklist), giải thích đề (`LifeMate-de-hieu.md`), hướng dẫn nộp code (`HUONG_DAN_NOP_CODE.md`) và các thay đổi mới nhất cho Huy và Phong (`CAP_NHAT.md`, mục mới ở trên cùng: đọc file này trước tiên). Đọc khi cần bối cảnh; không sửa trực tiếp, tài liệu gốc do Trí cập nhật rồi push lại.
