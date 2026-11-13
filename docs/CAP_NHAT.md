@@ -2,6 +2,30 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 13/11/2026 (sáng) — hướng dẫn Docker của BTC: image đóng gói lại thành `lifemate:v3`, đang chờ Test Solution
+
+**Checksum ở mục dưới (image `v2`) không còn dùng.** Image định nộp hiện tại là `lifemate:v3`.
+
+- **Lượt Test Solution đầu (1:11 ngày 13/11, image `v2`) lỗi ở bước kiểm tra image:** `/code/predict.sh not found`. Link Drive, tải file và MD5 đều qua. Lỗi trước khi chạy giải pháp nên lượt được trả lại.
+- **BTC có tài liệu `Docker_Guide_ZAC2026_LifeMate.pdf`** (Portal → LifeMate → Overview → Submission Guidance → Docker Guide). Đội chưa đọc tài liệu này trước 13/11. Các yêu cầu chính:
+  - Code ở `/code`. BTC chạy `docker run --gpus '"device=0"' -v <dữ liệu>:/data:ro -v <kết quả>:/result <image> /bin/bash /code/predict.sh`, không có mạng.
+  - Dữ liệu ở `/data/private_test/…`; kết quả ở `/result/submission.jsonl` (code tự tạo `/result`), mỗi dòng có thêm `time` = mili giây của mẫu, tính từ trước khi tạo ToolEnv và đọc audio. In thời gian nạp mô hình và thời gian dự đoán ra stdout.
+  - `/code/start_jupyter.sh` (JupyterLab cổng 9777, mật khẩu `zac2026`) và `/code/predict_notebook.ipynb`: BTC chạy mọi ô để đo thời gian, notebook ghi `/result/jupyter_submission.jsonl`. Điểm của file này phải bằng `submission.jsonl` thì BTC mới dùng trường `time`.
+  - `/code/training_code/` chứa mã nguồn và dữ liệu train kèm README. Mô hình gốc không được nằm trong image (chỉ bản đã fine-tune).
+  - Máy chấm: 1 RTX 5090 32 GB, driver 595.58.03, CUDA 13.2. Base image phải có CUDA không cao hơn 13.2; ví dụ của BTC là `nvidia/cuda:13.2.0-devel-ubuntu22.04`.
+- **Đã sửa (`a188a4a`, tag `image-v3`):**
+  - Dockerfile chuyển sang `/code`; thêm `predict.sh`, `start_jupyter.sh`, `predict_notebook.ipynb`, `training_code/` (README và liên kết tới `training/`, `analysis/`, `training_data/`).
+  - `scripts/predict.py` tách thành `setup` / `warm` / `predict_one` / `run`, thêm trường `time`, mặc định ghi `/result/submission.jsonl`. Notebook dùng lại đúng các hàm này. `lifemate/agent.py` và `lifemate/asr.py` không đổi.
+  - Thêm `jupyterlab` 4.6.4 vào nhóm `infer`. `uv.lock` khóa lại với mốc phát hành trước 25/10/2026 (luật 6): 33 gói mới, và 6 gói phụ hạ một bậc (`cachetools`, `ctranslate2`, `grpcio`, `nvidia-ml-py`, `nvitop`, `sse-starlette`).
+- **Kiểm trong `lifemate:v3`** (image ID `a2e131a12632`, `--network none`, RTX 5070, mô hình thu nhỏ): `predict.sh` thoát 0 và có `time`; notebook chạy hết, ra cùng kết quả với `predict.sh`; LLM hỏng thì thoát 1; JupyterLab khởi động; ba bài test, `build_sft.py` (`0cc6e2bc…`) và `test_asr_edge.py` đều đạt. Mô hình 4B thật chưa chạy trong image.
+- **File đã gửi Test Solution sáng 13/11:** `lifemate_v3_1311.tar.gz`, 14.716.039.906 byte, MD5 `e08ba857257dd63d8500cfb34f11b2dc`, SHA-256 `36f1e41f8b2974c275a160ca30ea11630a218a76d8d8ed70e6a8b7bbdf251a75`. Đang chờ kết quả.
+- **Chưa quyết:** image dùng base `python:3.11-slim` với thư viện CUDA 12.9 cài bằng pip, không phải base `nvidia/cuda`. Nếu Test Solution chạy được thì giữ; nếu BTC bắt buộc base của họ thì phải build lại.
+
+### Việc đổi theo
+
+- **Huy:** khi kiểm image, dùng file và checksum `v3` ở trên. Lệnh chạy thử trong image giờ là `/bin/bash /code/predict.sh`, code ở `/code`.
+- **Phong:** `scripts/predict.py` đã đổi cấu trúc (không đổi cách gọi `run_agent`). Chạy lại ba bài test và `prompt_ids_digest` trên `main` từ `a188a4a`, báo Trí. File kết quả giờ có thêm trường `time`; script nào đọc file nộp cần bỏ qua trường này.
+
 ## 13/11/2026 (rạng sáng) — Claude bên Trí làm thay phần ASR của Huy; image định nộp build từ `0f3e2e1`
 
 Huy bận tới 13/11, nên việc 1 của Huy trong mục 12/11 (khuya) đã được làm thay. **Hạn 12:00 ngày 13/11 của Huy bỏ.** `main` hiện tại: `0f3e2e1` trở đi.
