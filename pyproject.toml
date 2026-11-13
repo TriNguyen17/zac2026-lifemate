@@ -60,6 +60,9 @@ dev = [
 ]
 
 [tool.uv]
+# Luật 6: chỉ dùng bản thư viện công bố trước 26/10/2026. Đặt ở đây để `uv run` / `uv lock` trên máy nào cũng giải ra đúng
+# uv.lock đang có (bản của image lifemate:v3), không tự nâng gói lên bản mới hơn.
+exclude-newer = "2026-10-25T00:00:00Z"
 # unsloth và vllm có thể đòi hai bản torch khác nhau: không cài chung một môi trường
 conflicts = [
   [{ extra = "agent" }, { extra = "infer" }],
