@@ -2,6 +2,34 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 13/11/2026 (tối) — việc của Phong ngày 14/11: tìm nguyên nhân kết quả chưa lặp lại
+
+Đọc mục 13/11 (chiều) ngay dưới trước. Bối cảnh: image `lifemate:v3` đã qua Test Solution và sẽ nộp ngày 16/11. **Việc này chỉ tìm nguyên nhân, không sửa code suy luận, không đổi image.** Nếu tìm ra cách sửa chắc chắn và rất nhỏ thì báo Trí; Trí quyết có build lại và dùng lượt Test Solution 15/11 hay không.
+
+### Đã biết (ba lượt val trên RTX 5090, cùng image, cùng thứ tự mẫu)
+
+| Mẫu | Lượt 1 so với lượt 2 và notebook | Khác ở đâu |
+|---|---|---|
+| `train_0267` | khác (lượt 2 = notebook) | lời gọi thứ 4: cùng tool, khác `beneficiary_id`; sau đó lượt 1 gọi thêm 2 lời |
+| `train_0996` | khác (lượt 2 = notebook) | lời gọi đầu tiên: cùng tool, khác `location`; `state_hash` vẫn giống |
+| `train_1049` | khác (lượt 2 = notebook) | lời gọi thứ 3: cùng tool, khác `bike_id` |
+| `train_1144` | khác (lượt 2 = notebook) | lời gọi thứ 3: cùng tool, khác `from_currency`; lượt 2 gọi thêm 1 lời |
+| `train_1146` | lượt 1 = lượt 2, notebook khác | lời gọi thứ 3: khác `location` và `end`; `state_hash` vẫn giống |
+
+- Mọi chỗ khác đều là **giá trị tham số**, không phải tên tool. Thời gian mỗi mẫu 1–2 giây, nên không liên quan hạn giờ.
+- Lượt 2 và notebook trùng nhau ở 4/5 mẫu; lượt 1 là lượt lệch. Ba lượt là ba container riêng, không dùng chung cache.
+- Trên T4 ngày 1/11 (SFT v0), 100/100 mẫu trùng nhau giữa hai lần chạy.
+- Chưa biết khác nhau bắt đầu từ transcript ASR hay từ lượt sinh của LLM. Máy thuê đã trả nên chưa kiểm được.
+
+### Việc cần làm (Kaggle T4, không cần GPU thuê)
+
+1. **Tách ASR khỏi LLM.** Chạy `lifemate.asr.transcribe` trên 300 mẫu val hai lần, ở hai tiến trình riêng, đúng cách `predict.py` gọi (audio lịch sử và lượt cuối một lần, lô 4). So transcript từng mẫu, nhất là 5 mẫu trên. Nếu ASR đã khác thì nguyên nhân ở ASR (fp16, cách ghép lô).
+2. **Nếu ASR giống hệt:** chạy `scripts/predict.py` trên val hai lần trong hai tiến trình riêng, giữ `agent.TRACE` của từng mẫu (như `analysis/eval_agent_gold.py`). Với mẫu khác nhau, tìm lượt sinh đầu tiên có đầu ra khác, và so `cached` (số token lấy từ prefix cache) của lượt đó giữa hai lần. Giả thuyết cần kiểm: prefix cache trúng nhiều hay ít làm prefill chia khúc khác nhau, sai số fp16 đủ đổi một token khi hai lựa chọn sát nhau.
+3. **Nếu T4 không tái hiện được** (hai lần trùng 300/300): ghi rõ như vậy. Khi đó khác biệt chỉ xuất hiện trên RTX 5090, và kết luận dừng ở các giả thuyết kèm cách kiểm nếu thuê lại GPU.
+4. **Báo Trí trước 20:00 ngày 14/11:** nguyên nhân (hoặc mức đã loại trừ được), số mẫu bị ảnh hưởng, và có cách sửa nhỏ nào không (vd. một tham số của vLLM). Không mở PR sửa code suy luận khi Trí chưa đồng ý; script đo đặt trong `analysis/` thì mở PR bình thường.
+
+Chỉ dùng train và val (luật 4). Kết quả ba lượt trên RTX 5090 nằm ở máy Trí (`outputs/rental/`), không có trong git; cần file nào thì nhắn Trí.
+
 ## 13/11/2026 (chiều) — chạy image `lifemate:v3` trên RTX 5090 thuê: val 50,86, khoảng 1 giây mỗi mẫu
 
 Máy thuê Vast.ai (máy ảo Ubuntu 22.04, 1 RTX 5090 32 GB, driver 580.95.05). Máy tải đúng file `lifemate_v3_1311.tar.gz` từ link Drive (MD5 khớp), `docker load`, rồi chạy như BTC: `--network none`, một GPU, `/bin/bash /code/predict.sh`, hạn 25 s mặc định. Script: `scripts/rental/`. Log và kết quả: `outputs/rental/201.188.68.110/` trên máy Trí.
