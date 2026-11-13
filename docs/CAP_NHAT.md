@@ -2,6 +2,29 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 13/11/2026 (chiều) — chạy image `lifemate:v3` trên RTX 5090 thuê: val 50,86, khoảng 1 giây mỗi mẫu
+
+Máy thuê Vast.ai (máy ảo Ubuntu 22.04, 1 RTX 5090 32 GB, driver 580.95.05). Máy tải đúng file `lifemate_v3_1311.tar.gz` từ link Drive (MD5 khớp), `docker load`, rồi chạy như BTC: `--network none`, một GPU, `/bin/bash /code/predict.sh`, hạn 25 s mặc định. Script: `scripts/rental/`. Log và kết quả: `outputs/rental/201.188.68.110/` trên máy Trí.
+
+| Lượt | Mẫu | Điểm | TB / p95 / chậm nhất (s) | Vượt 25 s | Lỗi |
+|---|---|---|---|---|---|
+| val lượt 1 (`predict.sh`) | 300 | **50,86** | 0,99 / 1,72 / 3,12 | 0 | 0 |
+| val lượt 2 (`predict.sh`) | 300 | 50,86 | 0,99 / 1,70 / 3,11 | 0 | 0 |
+| val bằng `predict_notebook.ipynb` | 300 | 50,75 | 0,99 / 1,71 / 3,12 | 0 | 0 |
+| public test | 634 | (không chấm được) | 1,01 / 1,88 / 3,00 | 0 | 0 |
+
+- **Điểm val ở hạn 25 s trên RTX 5090 bằng đúng điểm ở hạn 75 s trên T4 (50,86).** Trên T4 ở 25 s chỉ được 44,18. Hạn giờ không còn ràng buộc trên máy chấm.
+- **Tốc độ đo trong warmup:** prefill 8.192 token mất 0,4 s (T4: khoảng 29 s); sinh 134–154 token/giây (T4: 12–19). Nạp mô hình 101–102 s.
+- **Public test:** 625/634 mẫu giống hệt file nộp lần 4 (T4, 75 s, public 45,65).
+- **Chưa tất định hoàn toàn:** hai lượt val khác nhau ở 4/300 mẫu (`train_0267`, `train_0996`, `train_1049`, `train_1144`), notebook khác lượt 1 ở 5 mẫu (thêm `train_1146`, chỉ khác `state_hash`). Không mẫu nào gần hạn giờ, nên nguyên nhân không phải thời gian; chưa biết do ASR hay LLM. Điểm lệch tối đa 0,11. BTC nói nếu chạy lại ra khác thì lấy trung bình 5 lần, và chỉ dùng trường `time` khi điểm của `jupyter_submission.jsonl` bằng `submission.jsonl`. Trên T4 ngày 1/11, 100/100 mẫu trùng nhau.
+- **Bài thử nhiều app trên RTX 5090, hạn 25 s** (20 mẫu mỗi mức): gốc 62,33; 25 app 64,95; 34 app 42,33; 40 app 39,08; 46 app 35,08. Không bản nào dừng vì giờ, không lỗi. Khớp bảng 120 s trên T4: giới hạn ở mức 34 app trở lên là do prompt dài, không do tốc độ. Không cần `phong/trim-by-time`.
+- **Bài thử ASR trong image:** 19 ca, không ca nào lỗi.
+
+### Việc đổi theo
+
+- **Phong:** xem 4–5 mẫu không tất định ở trên (kết quả hai lượt trong `outputs/rental/…/result/val1.jsonl`, `val2.jsonl`; Trí gửi nếu cần). Mục tiêu: biết khác nhau bắt đầu từ transcript ASR hay từ lượt sinh của LLM. Chỉ tìm nguyên nhân, chưa sửa; image `v3` đã qua Test Solution và đổi gì cũng phải thử lại.
+- **Huy:** không đổi; kiểm image `v3` theo checksum ở mục dưới.
+
 ## 13/11/2026 (sáng) — hướng dẫn Docker của BTC: image đóng gói lại thành `lifemate:v3`, đang chờ Test Solution
 
 **Checksum ở mục dưới (image `v2`) không còn dùng.** Image định nộp hiện tại là `lifemate:v3`.
