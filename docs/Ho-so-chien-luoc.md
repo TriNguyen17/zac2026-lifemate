@@ -466,7 +466,7 @@ Tích từng ô khi xong. Chữ cái trong ngoặc là người chịu trách nh
 - [x] Kiểm tra giấy phép OSI của mọi mô hình và thư viện (A) — xong 1/11 (scripts/check\_licenses.py, chạy trong image): 201 gói, 178 giấy phép OSI, 23 thư viện CUDA của NVIDIA (giấy phép NVIDIA, cần cho GPU; đã thêm câu hỏi cho BTC); PhoWhisper-medium BSD-3-Clause, Qwen3-4B-Instruct-2507 Apache-2.0
 - [ ] README: mô hình đã dùng, cách train, cách chạy; ghi nguồn dữ liệu “challenge.zalo.ai” theo điều 4.1 (cả đội) — 1/11: bản đầy đủ trong README.md (dbfaf84), cập nhật khi chốt mô hình cuối
 - [ ] Thuê GPU 24 GB trên RunPod hoặc Vast.ai khoảng 3–5 giờ (\~$2–4, tức 50.000–100.000 đ) để chạy thử Docker image và đo thời gian gần giống máy chấm. Chọn loại on-demand (không bị ngắt); ưu tiên A10 24 GB vì chậm hơn A30, đạt trên A10 là chắc chắn đạt (C)
-- [ ] Chạy Test Solution của BTC (Portal → LifeMate → tab Test Solution) với đúng file image định nộp, tới khi báo “Test passed”: mỗi ngày 1 lượt, đóng 23:59 ngày 15/11; cần link Drive công khai của file và MD5 (mục 18) (C)
+- [x] Chạy Test Solution của BTC (Portal → LifeMate → tab Test Solution) với đúng file image định nộp, tới khi báo “Test passed”: mỗi ngày 1 lượt, đóng 23:59 ngày 15/11; cần link Drive công khai của file và MD5 (mục 18) (C) — xong 13/11: image lifemate:v3 “Test passed” lúc 9:15 (MD5 e08ba857…), sau khi đóng gói lại theo hướng dẫn Docker của BTC
 - [ ] **Image chạy được offline** — mốc G3, 10/11
 
 ### Giai đoạn 4 — Nộp giải pháp (11–12/11)
@@ -1037,6 +1037,25 @@ BTC mở tính năng Test Solution để đội chạy thử Docker image trong 
 3. Bật “Bất kỳ ai có đường liên kết” cho file trước khi bấm Submit Test, tắt khi lượt thử có kết quả. Link chỉ gửi cho BTC.
 4. “Test passed” chưa chứng minh mô hình chạy đúng. `scripts/predict.py` bắt mọi lỗi và vẫn ghi đủ dòng (luật 9); nếu LLM nạp hỏng, `get_llm()` báo lỗi ở mọi mẫu, file kết quả toàn dòng rỗng nhưng đúng định dạng, container vẫn thoát bình thường. Khi đó BTC có thể báo “passed” và đội không xem được log. Buổi chạy image trên GPU thuê vì vậy vẫn cần. Chờ Trí quyết: có cho `predict.py` thoát với mã lỗi khi mô hình không nạp được hay không.
 5. Lượt lỗi: chép log vào `noi-bo/` trên Drive đội, sửa, rồi mới gửi lượt mới.
+
+**Hướng dẫn Docker của BTC và kết quả Test Solution (13/11)**
+
+Image `lifemate:v3` đã qua Test Solution lúc 9:15 ngày 13/11 (Test time 9 phút). File ứng viên để nộp ngày 16/11: `lifemate_v3_1311.tar.gz` trong `nop-bai/`, 14.716.039.906 byte, MD5 `e08ba857257dd63d8500cfb34f11b2dc`, SHA-256 `36f1e41f8b2974c275a160ca30ea11630a218a76d8d8ed70e6a8b7bbdf251a75`, build từ commit `a188a4a` (tag `image-v3`). Đổi gì trong image cũng phải qua một lượt Test Solution mới.
+
+Lượt đầu (1:11 ngày 13/11, image `v2`) lỗi ở bước kiểm tra image: `/code/predict.sh not found`. Nguyên nhân: đội chưa đọc tài liệu `Docker_Guide_ZAC2026_LifeMate.pdf` (Portal → LifeMate → Overview → Submission Guidance → Docker Guide). Lượt lỗi trước khi chạy giải pháp được trả lại.
+
+| Yêu cầu trong hướng dẫn Docker | Đội làm thế nào (image `v3`) |
+| --- | --- |
+| Code ở `/code`; BTC chạy `docker run --gpus '"device=0"' -v <dữ liệu>:/data:ro -v <kết quả>:/result <image> /bin/bash /code/predict.sh`, không có mạng | `WORKDIR /code`; `predict.sh` gọi `scripts/predict.py` |
+| Dữ liệu ở `/data/private_test/`; kết quả ở `/result/submission.jsonl`, code tự tạo `/result`; in thời gian nạp mô hình và dự đoán ra stdout | `predict.py` mặc định đọc `/data`, ghi `/result/submission.jsonl`, tự nhận split |
+| Mỗi dòng có thêm `time`: số mili giây của mẫu, tính từ trước khi tạo ToolEnv và đọc audio | `predict_one` trả dòng có `time` |
+| `/code/start_jupyter.sh` (JupyterLab cổng 9777, mật khẩu `zac2026`) và `/code/predict_notebook.ipynb`: BTC chạy mọi ô để đo thời gian, notebook ghi `/result/jupyter_submission.jsonl`; điểm của file này phải bằng `submission.jsonl` thì BTC mới dùng trường `time` | `jupyterlab` 4.6.4 trong nhóm `infer`; notebook dùng lại đúng `setup` / `warm` / `predict_one` của `predict.py` |
+| `/code/training_code/` chứa mã nguồn và dữ liệu train kèm README; mô hình gốc không nằm trong image | `training_code/` có README và liên kết tới `training/`, `analysis/`, `training_data/`; image chỉ có hai mô hình đã fine-tune |
+| README mô tả ý tưởng; seed cố định cho train và suy luận | `/code/README.md`; seed 2026 |
+| Máy chấm: 1 RTX 5090 32 GB, CPU 16 nhân, RAM 64 GB, driver 595.58.03, CUDA 13.2; base image có CUDA không cao hơn 13.2 (ví dụ `nvidia/cuda:13.2.0-devel-ubuntu22.04`) | Base `python:3.11-slim` với thư viện CUDA 12.9 cài bằng pip: đã chạy được trên máy BTC ở lượt thử này |
+| Nộp: `docker save` nén gzip, MD5, link Drive “Anyone with the link” quyền Viewer | Đã làm; thư mục `nop-bai/` ở quyền Người xem |
+
+“Test passed” lần này có nghĩa mô hình 4B đã nạp được trên máy BTC: từ `5f0d354`, `predict.py` thoát mã 1 khi LLM không nạp được hoặc mọi mẫu đều lỗi (điểm 4 ở danh sách trên đã quyết). BTC không cho điểm, số mẫu hay thời gian từng mẫu; điểm và thời gian thật ở hạn 25 giây vẫn cần một buổi chạy trên GPU thuê.
 
 **Cần hỏi BTC**
 
