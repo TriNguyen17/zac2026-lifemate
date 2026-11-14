@@ -17,11 +17,11 @@ Kernel của Phong (`phonlm/lifemate-t4-repro`, `phonlm/lifemate-t4-repro-probe`
 - **Điểm T4 cả ba lượt: 50,86**, bằng điểm RTX 5090 lượt 1 và 2.
 - **Nguyên nhân:** cả 5 mẫu lệch trên RTX 5090 đều có một token mà hai lựa chọn đầu gần bằng nhau, đúng ở tham số bị lệch (chênh logprob 0,016–0,047): `train_0267` '2'/'1' ở `beneficiary_id`; `train_0996` 'c'/'C' ở `location`; `train_1049` '7'/'5' ở `bike_id`; `train_1144` 'EUR'/'USD' ở `from_currency`; `train_1146` 'location'/'end'. Trên RTX 5090, sai số tính toán nhỏ giữa các lượt chạy đủ đổi lựa chọn ở những token này; trên T4 thì không. ASR và hạn giờ không liên quan.
 - **Quy mô:** 11/300 mẫu có token chênh dưới 0,02; 25/300 dưới 0,05. Mỗi lượt chạy trên máy chấm có thể đổi vài mẫu, điểm lệch khoảng ±0,1.
-- **Quyết định (đề xuất): giữ nguyên image `lifemate:v3`**, không dùng lượt Test Solution 15/11. Lý do: ảnh hưởng nhỏ hơn mức nhiễu; BTC đã nói nếu chạy lại ra khác thì lấy trung bình 5 lần; một cách sửa (vd. chế độ tất định của vLLM) chỉ kiểm được bằng cách thuê lại RTX 5090, và có thể đổi tốc độ hay điểm của image đã qua Test Solution. Hệ quả còn lại: trường `time` (chỉ dùng khi bằng điểm) có thể không được BTC dùng nếu điểm của notebook lệch `predict.sh`.
+- **Quyết định (Trí chốt 14/11): giữ nguyên image `lifemate:v3`** làm bản nộp ngày 16/11, không dùng lượt Test Solution 15/11. Lý do: ảnh hưởng nhỏ hơn mức nhiễu; BTC đã nói nếu chạy lại ra khác thì lấy trung bình 5 lần; một cách sửa (vd. chế độ tất định của vLLM) chỉ kiểm được bằng cách thuê lại RTX 5090, và có thể đổi tốc độ hay điểm của image đã qua Test Solution. Hệ quả còn lại: trường `time` (chỉ dùng khi bằng điểm) có thể không được BTC dùng nếu điểm của notebook lệch `predict.sh`.
 
 ### Việc đổi theo
 
-- **Phong:** push nhánh `phong/repro-check`, mở PR cho `analysis/repro_check.py` kèm hai bảng trên (một file `analysis/repro_results.md`). Không sửa code suy luận.
+- **Phong:** xong. PR #16 đã gộp (`analysis/repro_check.py`, `analysis/repro_results.md`). Phong thêm hai chi tiết: mọi giá trị chênh đều là bội của 1/128, nên ở 5 mẫu lệch hai token chỉ cách nhau 1–3 bước làm tròn fp16; và 4 mẫu có hai token bằng nhau tuyệt đối (`train_0469`, `train_1094`, `train_1646`, `train_1679`) nhưng trên T4 vẫn ổn định.
 - **Huy:** không đổi; kiểm image `v3` (mục 13/11 sáng).
 
 ## 13/11/2026 (tối) — việc của Phong ngày 14/11: tìm nguyên nhân kết quả chưa lặp lại
