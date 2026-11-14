@@ -2,6 +2,28 @@
 
 File này ghi những thay đổi của kế hoạch và repo, mục mới nhất ở trên cùng. Claude của Huy và Phong đọc file này trước tiên mỗi phiên (`git fetch -q origin && git show origin/main:docs/CAP_NHAT.md`), rồi mới đọc chi tiết trong `docs/Ho-so-chien-luoc.md` và `docs/HUONG_DAN_NOP_CODE.md`. 11 luật trong `CLAUDE.md` luôn đứng trên mọi gợi ý ở đây.
 
+## 14/11/2026 (sáng) — nguyên nhân kết quả chưa lặp lại: token sát nút trên RTX 5090; giữ nguyên image `v3`
+
+Kernel của Phong (`phonlm/lifemate-t4-repro`, `phonlm/lifemate-t4-repro-probe`, commit `2578dba`, Kaggle T4, hạn 300 s, `LIFEMATE_ASR_BATCH=4`, `VLLM_USE_FLASHINFER_SAMPLER=0`). Claude bên Trí tải kết quả và so với ba lượt trên RTX 5090 ngày 13/11.
+
+| So sánh (300 mẫu val) | Mẫu khác | Ghi chú |
+|---|---|---|
+| ASR T4 lượt 1 với lượt 2 (hai tiến trình) | 0 | transcript giống hệt |
+| Pipeline T4 lượt 1 với lượt 2 (hai tiến trình) | 0 | cả 857 lượt sinh cùng số token lấy từ prefix cache |
+| Pipeline T4 với lượt có `logprobs` | 0 | bật logprobs không đổi kết quả |
+| RTX 5090: val1 / val2 / notebook với nhau | 1–5 | 5 mẫu trong mục 13/11 (tối) |
+| T4 với RTX 5090 val2 | 2 | `train_0777`, `train_1335`: khác ổn định giữa hai loại GPU |
+
+- **Điểm T4 cả ba lượt: 50,86**, bằng điểm RTX 5090 lượt 1 và 2.
+- **Nguyên nhân:** cả 5 mẫu lệch trên RTX 5090 đều có một token mà hai lựa chọn đầu gần bằng nhau, đúng ở tham số bị lệch (chênh logprob 0,016–0,047): `train_0267` '2'/'1' ở `beneficiary_id`; `train_0996` 'c'/'C' ở `location`; `train_1049` '7'/'5' ở `bike_id`; `train_1144` 'EUR'/'USD' ở `from_currency`; `train_1146` 'location'/'end'. Trên RTX 5090, sai số tính toán nhỏ giữa các lượt chạy đủ đổi lựa chọn ở những token này; trên T4 thì không. ASR và hạn giờ không liên quan.
+- **Quy mô:** 11/300 mẫu có token chênh dưới 0,02; 25/300 dưới 0,05. Mỗi lượt chạy trên máy chấm có thể đổi vài mẫu, điểm lệch khoảng ±0,1.
+- **Quyết định (đề xuất): giữ nguyên image `lifemate:v3`**, không dùng lượt Test Solution 15/11. Lý do: ảnh hưởng nhỏ hơn mức nhiễu; BTC đã nói nếu chạy lại ra khác thì lấy trung bình 5 lần; một cách sửa (vd. chế độ tất định của vLLM) chỉ kiểm được bằng cách thuê lại RTX 5090, và có thể đổi tốc độ hay điểm của image đã qua Test Solution. Hệ quả còn lại: trường `time` (chỉ dùng khi bằng điểm) có thể không được BTC dùng nếu điểm của notebook lệch `predict.sh`.
+
+### Việc đổi theo
+
+- **Phong:** push nhánh `phong/repro-check`, mở PR cho `analysis/repro_check.py` kèm hai bảng trên (một file `analysis/repro_results.md`). Không sửa code suy luận.
+- **Huy:** không đổi; kiểm image `v3` (mục 13/11 sáng).
+
 ## 13/11/2026 (tối) — việc của Phong ngày 14/11: tìm nguyên nhân kết quả chưa lặp lại
 
 Đọc mục 13/11 (chiều) ngay dưới trước. Bối cảnh: image `lifemate:v3` đã qua Test Solution và sẽ nộp ngày 16/11. **Việc này chỉ tìm nguyên nhân, không sửa code suy luận, không đổi image.** Nếu tìm ra cách sửa chắc chắn và rất nhỏ thì báo Trí; Trí quyết có build lại và dùng lượt Test Solution 15/11 hay không.
