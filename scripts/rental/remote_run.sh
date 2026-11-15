@@ -4,10 +4,19 @@
 # Bước mặc định: setup image val1 score val2 notebook public many asr summary. Mỗi bước ghi log riêng trong ~/lifemate/logs,
 # bước lỗi không dừng các bước sau. Dữ liệu (train/, public_test/) do scripts/rental/local.sh chép lên ~/lifemate/data.
 # Xong buổi thuê: xóa máy (dữ liệu thi không để lại, luật 8).
+#
+# Private test (từ 20/11), không nằm trong bước mặc định:  bash remote_run.sh <id> <md5> setup image private private-check
+#   private        chạy MỘT LẦN đúng lệnh của BTC (predict.sh không tham số) trên ~/lifemate/data/private_test (do
+#                  `local.sh send-private` chép lên); kết quả ở ~/lifemate/result/private/submission.jsonl. Đã có file thì
+#                  không chạy lại (FORCE=1 để ghi đè sau một lượt hỏng): không chạy nhiều lượt để chọn, không sửa file (luật 3, 4).
+#   private-check  chỉ đọc private_test.jsonl và file kết quả: số dòng và thứ tự id, dòng lỗi, mẫu vượt 25 s / 30 s, MD5 của file.
+#                  Không gọi `python -m zaic_tools --validate`: lệnh đó tạo thêm một ToolEnv cho mỗi mẫu (luật 2).
+#   Thử cơ chế với split khác: PRIVATE_SPLIT=public_test.
 set -u
 FILE_ID=${1:?id file Drive}; MD5=${2:?md5}; shift 2
 STEPS=${*:-setup image val1 score val2 notebook public many asr summary}
-W=$HOME/lifemate; IMG=${IMG:-lifemate:v3}; TAR=$W/image.tar.gz
+W=${W:-$HOME/lifemate}; IMG=${IMG:-lifemate:v3}; TAR=$W/image.tar.gz
+P=${PRIVATE_SPLIT:-private_test}; R=$W/result/private
 VAL=/code/analysis/splits/val_ids.txt
 mkdir -p $W/result $W/logs; chmod 777 $W/result
 SUDO=""; [ "$(id -u)" != 0 ] && SUDO=sudo
@@ -83,6 +92,41 @@ same("val1.jsonl", "val2.jsonl"); same("val1.jsonl", "jupyter_submission.jsonl")
 PY
     cat $W/logs/summary.txt; for f in setup score many_table.md asr; do echo "--- $f"; tail -12 $W/logs/$f* 2>/dev/null; done
     grep -h "tốc độ đo trong warmup\|^load model" $W/logs/val1.log | head -3 ;;
+  private)
+    mkdir -p $R; chmod 777 $R
+    if [ -s $R/submission.jsonl ] && [ "${FORCE:-0}" != 1 ]; then
+      say "private: đã có $R/submission.jsonl, không chạy lại (FORCE=1 để ghi đè)"; continue
+    fi
+    [ -f $W/data/$P/$P.jsonl ] || { say "private: không thấy $W/data/$P/$P.jsonl (chạy local.sh send-private trước)"; continue; }
+    $SUDO docker run --rm --network none --gpus '"device=0"' -v $W/data/$P:/data/$P:ro -v $R:/result $IMG \
+      /bin/bash /code/predict.sh > $W/logs/private.log 2>&1
+    say "private exit $? | $(grep 'dòng ->' $W/logs/private.log | tail -1)" ;;
+  private-check)
+    python3 - $W/data/$P/$P.jsonl $R/submission.jsonl > $W/logs/private_check.txt 2>&1 <<'PY'
+import hashlib, json, sys
+items, sub = sys.argv[1:3]
+want = [json.loads(l)["id"] for l in open(items, encoding="utf-8") if l.strip()]
+raw = open(sub, "rb").read()
+rows = [json.loads(l) for l in raw.decode("utf-8").splitlines() if l.strip()]
+got = [r.get("id") for r in rows]
+t = [r.get("time", 0) for r in rows]
+checks = {
+    f"số dòng {len(rows)} = số mẫu {len(want)}": len(rows) == len(want),
+    "id đúng thứ tự của file mẫu, không trùng": got == want and len(set(got)) == len(got),
+    "mọi dòng đủ id, tool_calls, state_hash": all({"id", "tool_calls", "state_hash"} <= r.keys() for r in rows),
+    f"dòng lỗi (state_hash rỗng): {sum(not r.get('state_hash') for r in rows)}": all(r.get("state_hash") for r in rows),
+    f"mẫu vượt 30 s (mất điểm): {sum(x > 30000 for x in t)}": not any(x > 30000 for x in t),
+}
+for name, ok in checks.items():
+    print(("ĐẠT   " if ok else "HỎNG  ") + name)
+if t:
+    s = sorted(t)
+    print(f"thời gian/mẫu: TB {sum(s)/len(s)/1000:.2f} s | p95 {s[int(.95*len(s))]/1000:.2f} s | chậm nhất {s[-1]/1000:.2f} s | "
+          f"vượt 25 s: {sum(x > 25000 for x in s)} | không lời gọi: {sum(not r.get('tool_calls') for r in rows)}")
+print(f"md5 {hashlib.md5(raw).hexdigest()}  {len(raw)} byte  {sub}")
+print("KẾT LUẬN: " + ("ĐẠT" if all(checks.values()) else "HỎNG, không nộp file này khi chưa rõ nguyên nhân"))
+PY
+    cat $W/logs/private_check.txt; say "private-check: $(tail -1 $W/logs/private_check.txt)" ;;
   *) say "không biết bước $step" ;;
   esac
 done
