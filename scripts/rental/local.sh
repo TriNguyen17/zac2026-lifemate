@@ -24,7 +24,7 @@ send)
 send-private)
   [ -f "$PRIVATE/private_test.jsonl" ] || { echo "không thấy $PRIVATE/private_test.jsonl; đặt PRIVATE=<thư mục private_test đã giải nén>"; exit 1; }
   $SSH $DEST "mkdir -p lifemate/data"
-  rsync -az --info=progress2 -e "$SSH" "${PRIVATE%/}" $DEST:lifemate/data/
+  rsync -az --info=progress2 -e "$SSH" "${PRIVATE%/}/" $DEST:lifemate/data/private_test/  # đích cố định, tên thư mục giải nén không quan trọng
   rsync -az -e "$SSH" "$REPO/scripts/rental/remote_run.sh" $DEST:lifemate/ ;;
 start)
   $SSH $DEST "cd lifemate && nohup bash remote_run.sh $FILE_ID $MD5 $* > run.log 2>&1 & echo đã chạy nền" ;;

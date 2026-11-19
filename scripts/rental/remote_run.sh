@@ -116,6 +116,7 @@ checks = {
     "mọi dòng đủ id, tool_calls, state_hash": all({"id", "tool_calls", "state_hash"} <= r.keys() for r in rows),
     f"dòng lỗi (state_hash rỗng): {sum(not r.get('state_hash') for r in rows)}": all(r.get("state_hash") for r in rows),
     f"mẫu vượt 30 s (mất điểm): {sum(x > 30000 for x in t)}": not any(x > 30000 for x in t),
+    f"kích thước {len(raw) / 2**20:.2f} MB <= 5 MB (giới hạn của cổng nộp)": len(raw) <= 5 * 2**20,
 }
 for name, ok in checks.items():
     print(("ĐẠT   " if ok else "HỎNG  ") + name)
